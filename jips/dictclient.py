@@ -37,7 +37,10 @@ class Utterance:
 
     def pitch_numbers(self) -> frozenset[int]:
         """The single-unit pitch numbers this clip may have, for comparing
-        dicts. Empty for unknown pitch and multi-unit phrases."""
+        dicts. Empty for unknown pitch and for multi-unit phrases: NHK16's
+        至れり尽くせり "3+3" (two accent units, two rises) and shinmeikai8's
+        "3" (one drop for the whole phrase) describe different contours, so
+        they are deliberately not treated as agreeing or disagreeing."""
         if self.pitch is None or "+" in self.pitch:
             return frozenset()
         return frozenset(int(p) for p in self.pitch.split(",") if p.isdigit())
@@ -164,20 +167,24 @@ class NHK16Client(DictClient):
         os.replace(temp_index_path, self.index_path)
 
     def stats(self) -> dict:
+        # Words: distinct (reading, spelling) pairs among headwords with
+        # audio; a kana-only word counts once under its kana.
         stmt = """
+        WITH headwords AS (
+          SELECT entry FROM entries
+          WHERE json_extract(entry, '$.type') = 'headword'
+            AND json_array_length(json_extract(entry, '$.accents')) > 0
+        )
         SELECT
           (
-            SELECT
-              COUNT(*)
-            FROM
-              (
-                SELECT DISTINCT
-                  json_extract(entry, '$.kana') AS kana,
-                  kanji.value AS kanji
-                FROM
-                  entries,
-                  json_each(json_extract(entry, '$.kanji')) AS kanji
-              )
+            SELECT COUNT(*) FROM (
+              SELECT json_extract(entry, '$.kana'), kanji.value
+              FROM headwords, json_each(json_extract(entry, '$.kanji')) AS kanji
+              UNION
+              SELECT json_extract(entry, '$.kana'), json_extract(entry, '$.kana')
+              FROM headwords
+              WHERE json_array_length(json_extract(entry, '$.kanji')) = 0
+            )
           ) AS distinct_words,
           (
             SELECT

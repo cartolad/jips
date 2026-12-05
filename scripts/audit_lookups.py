@@ -22,7 +22,6 @@ import logging  # noqa: E402
 logging.disable(logging.WARNING)
 
 from jips.audioserver import _ordered_dict_clients, _rank_utterances, dicts  # noqa: E402
-from jips.exc import AmbiguityException  # noqa: E402
 
 
 def corpus() -> set[tuple[str, str]]:
@@ -56,7 +55,6 @@ def main() -> None:
     queries = sorted(corpus())
     answered: Counter[str] = Counter()
     utterances: Counter[str] = Counter()
-    ambiguous: Counter[str] = Counter()
     pitch_by_meaning: Counter[str] = Counter()
     errors: Counter[str] = Counter()
     any_answer = 0
@@ -72,9 +70,6 @@ def main() -> None:
             name = client.name
             try:
                 found = client.get_utterances(term, reading)
-            except AmbiguityException:
-                ambiguous[name] += 1
-                continue
             except Exception:
                 errors[name] += 1
                 continue
@@ -110,7 +105,6 @@ def main() -> None:
             name: {
                 "answered": answered[name],
                 "utterances": utterances[name],
-                "ambiguous": ambiguous[name],
                 "pitch_depends_on_meaning": pitch_by_meaning[name],
                 "errors": errors[name],
             }

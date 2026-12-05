@@ -51,6 +51,21 @@ def test_stats(client):
         assert isinstance(stats["sounds"], int) and stats["sounds"] > 0
 
 
+def test_stats__nhk16_counts_kana_only_words(client):
+    """Words are distinct (reading, spelling) pairs among headwords with audio;
+    a kana-only word counts once under its kana."""
+    from .fakedicts import NHK16_ENTRIES
+
+    expected = {
+        (e["kana"], spelling)
+        for e in NHK16_ENTRIES
+        if e["type"] == "headword" and e["accents"]
+        for kanji in (e["kanji"] or [e["kana"]])
+        for spelling in kanji.split("，")
+    }
+    assert client.get("/stats").json["nhk16"]["words"] == len(expected)
+
+
 def test_audiojson__invalid_request(client):
     resp = client.get("/audio.json")
     assert resp.status_code == 400

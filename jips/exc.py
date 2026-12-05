@@ -1,2 +1,0 @@
-class AmbiguityException(Exception):
-    pass

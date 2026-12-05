@@ -6,7 +6,6 @@ import os
 import random
 
 from jips.enums import AudioFormat
-from jips.exc import AmbiguityException
 from jips.dictclient import (
     AudioNotFoundException,
     DictClient,
@@ -144,12 +143,11 @@ def audio_json():
     term = request.args["term"]
     reading = request.args["reading"]
 
-    utterances: list[Utterance] = []
-    for dict_client in _ordered_dict_clients(term, reading):
-        try:
-            utterances.extend(dict_client.get_utterances(term, reading))
-        except AmbiguityException as e:
-            logger.warning("ambiguity for %s (%s) in %s: %s", term, reading, dict_client.name, e)
+    utterances = [
+        utterance
+        for dict_client in _ordered_dict_clients(term, reading)
+        for utterance in dict_client.get_utterances(term, reading)
+    ]
 
     audio_sources = [
         {
