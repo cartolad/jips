@@ -8,6 +8,7 @@ from contextlib import closing
 from dataclasses import dataclass
 import io
 import os
+import threading
 import re
 
 from .enums import AudioFormat
@@ -57,9 +58,8 @@ def _is_kana(text: str) -> bool:
 
 def _index_schema_version(index_path: Path) -> int | None:
     try:
-        with sqlite3.connect(index_path) as conn:
+        with closing(sqlite3.connect(index_path)) as conn:
             row = conn.execute("PRAGMA user_version").fetchone()
-        conn.close()
     except sqlite3.DatabaseError:
         return None
     return row[0] if row else None
@@ -67,6 +67,24 @@ def _index_schema_version(index_path: Path) -> int | None:
 
 class DictClient(ABC):
     name: str
+    index_path: Path
+
+    def _db(self) -> sqlite3.Connection:
+        """A read-only connection to the index, reused per thread and
+        process (gunicorn forks workers; connections must not cross a fork)."""
+        key = (os.getpid(), threading.get_ident())
+        conns = self.__dict__.setdefault("_conns", {})
+        conn = conns.get(key)
+        if conn is None:
+            conn = sqlite3.connect(
+                f"file:{self.index_path}?mode=ro", uri=True, check_same_thread=False
+            )
+            conns[key] = conn
+        return conn
+
+    def close(self) -> None:
+        for conn in self.__dict__.pop("_conns", {}).values():
+            conn.close()
 
     @abstractmethod
     def stats(self) -> dict:
@@ -171,7 +189,7 @@ class NHK16Client(DictClient):
               json_extract(accents.value, '$.soundFile') IS NOT NULL
           ) AS distinct_sound_files;
         """
-        with sqlite3.connect(self.index_path) as conn:
+        with self._db() as conn:
             cur = conn.execute(stmt)
             row = cur.fetchone()
         return {
@@ -202,7 +220,7 @@ class NHK16Client(DictClient):
           )
         );
         """
-        with sqlite3.connect(self.index_path) as conn:
+        with self._db() as conn:
             cur = conn.execute(stmt, {"term": expression, "reading": reading})
             entries = [json.loads(row[0]) for row in cur.fetchall()]
 
@@ -271,7 +289,7 @@ class IndexJsonClient(DictClient):
     shinmeikai8) - a per-dict media directory plus headword lookups."""
 
     # Bump when the on-disk index schema changes so stale caches rebuild.
-    _SCHEMA_VERSION = 3
+    _SCHEMA_VERSION = 4
 
     def __init__(self, zipfile_path: Path):
         self.name = zipfile_path.stem
@@ -346,12 +364,15 @@ class IndexJsonClient(DictClient):
                 "CREATE INDEX idx_headwords_headword_reading "
                 "ON headwords (headword, reading)"
             )
+            # for _one_word: which headwords list a given clip
+            conn.execute("CREATE INDEX idx_headwords_id ON headwords (id, reading)")
             conn.executemany(
                 "INSERT INTO headwords (headword, id, ext, reading, pitch) "
                 "VALUES (?, ?, ?, ?, ?)",
                 set(rows),
             )
             conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
+        conn.close()
         os.replace(temp_index_path, self.index_path)
 
     def _resolve_ref(
@@ -375,7 +396,7 @@ class IndexJsonClient(DictClient):
         return None
 
     def stats(self) -> dict:
-        with sqlite3.connect(self.index_path) as conn:
+        with self._db() as conn:
             row = conn.execute(
                 "SELECT COUNT(DISTINCT headword), COUNT(DISTINCT id) FROM headwords"
             ).fetchone()
@@ -437,7 +458,7 @@ class IndexJsonClient(DictClient):
             "SELECT id, headword FROM headwords "
             f"WHERE reading = ? AND id IN ({placeholders})"
         )
-        with closing(sqlite3.connect(self.index_path)) as conn:
+        with self._db() as conn:
             found = conn.execute(stmt, (reading, *internal_ids)).fetchall()
         owners: dict[str, set[str]] = {internal_id: set() for internal_id in internal_ids}
         for internal_id, headword in found:
@@ -452,7 +473,7 @@ class IndexJsonClient(DictClient):
             "SELECT DISTINCT id, ext, pitch FROM headwords "
             "WHERE headword = ? AND reading = ? ORDER BY id"
         )
-        with closing(sqlite3.connect(self.index_path)) as conn:
+        with self._db() as conn:
             rows = conn.execute(stmt, (headword, reading)).fetchall()
         return [(row[0], row[1], row[2]) for row in rows]
 

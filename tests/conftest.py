@@ -32,7 +32,17 @@ def random_string(prefix: str = "", n: int = 32) -> str:
 @pytest.fixture(scope="session")
 def fake_dicts(tmp_path_factory):
     """DictClients loaded from tiny fake dictionaries (see fakedicts.py)."""
-    return load_dicts(build_fake_dicts(tmp_path_factory.mktemp("dicts")))
+    loaded = load_dicts(build_fake_dicts(tmp_path_factory.mktemp("dicts")))
+    yield loaded
+    for client in loaded.values():
+        client.close()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def close_real_dicts():
+    yield
+    for client in audioserver_module.dicts.values():
+        client.close()
 
 
 @pytest.fixture
