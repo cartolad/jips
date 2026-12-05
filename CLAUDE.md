@@ -26,7 +26,7 @@ The response must validate against Yomitan's `custom-audio-list-schema.json`. A 
 
 `dicts/` holds large, copyrighted ZIPs and is **not tracked in git**. Never dump or `cat` these files. Small read-only structural queries are fine: key names, counts, a few sample entries via `sqlite3`/`zipfile` in Python. Known formats:
 
-- **nhk16.zip** — `nhk16/entries.json`: a list of entries with `kana` (hiragana, katakana for loanwords), `kanji` (list; **empty for kana-only words**; occasionally one comma-joined string like `"是，之，此"`), `type` (`headword`, `compund` [sic], `reference`, `counter`), `usage`, and `accents[]` of `{soundFile, notStandardButPermissible, accent: [{pitchAccent, pronunciation, ...}]}`. Media: `nhk16/media/<soundFile>`. One (kana, kanji) pair can have several `headword` entries with different pitch (e.g. お盆).
+- **nhk16.zip** — `nhk16/entries.json`: a list of entries with `kana` (hiragana, katakana for loanwords), `kanji` (list; **empty for kana-only words**; occasionally one comma-joined string like `"是，之，此"`, which the index splits), `type` (`headword`, `compund` [sic], `reference`, `counter`; only `headword` entries have audio, and `reference` entries point to a different pronunciation), `usage`, and `accents[]` of `{soundFile, notStandardButPermissible, accent: [{pitchAccent, pronunciation, ...}]}`. Media: `nhk16/media/<soundFile>`. One (kana, kanji) pair can have several `headword` entries with different pitch (e.g. お盆).
 - **daijisen.zip / shinmeikai8.zip** — `<name>/index.json` with `meta` (`media_dir: "media"`), `headwords` (headword → list of file refs) and `files` (ref → `{kana_reading, pitch_number, pitch_pattern}`). **Kana headwords list every homophone's clips** (e.g. `はし` → 橋/箸/端 with pitches 2/1/0). Daijisen refs end `.ogg` but the shipped media is `.mp3`; some daijisen refs join two clips with `+`.
 
 ## Tests
@@ -45,6 +45,7 @@ uv run tox -e lint           # lint only
 .tox/test/bin/python -m pytest -q        # run tests directly (after tox has set up the env)
 JIPS_DICT_DIR=/some/empty/dir .tox/test/bin/python -m pytest -q   # simulate CI (no real dicts)
 .tox/lint/bin/ruff check .   # lint directly
+.tox/test/bin/python scripts/audit_lookups.py   # run ~190k real lookups; per-dict coverage counts (~1 min)
 ```
 
 Docker is also available:
@@ -72,8 +73,5 @@ Mirrors `.claude/settings.local.json`:
 ## Known Issues (each has a strict-xfail test in `tests/test_audioserver.py`)
 
 - **Wrong-pitch risk**: `IndexJsonClient` falls back to a reading-only lookup when the term isn't a headword. For homophones, that returns every clip under the kana headword, each with a different pitch.
-- NHK16 never matches kana-only words (about 10k entries with an empty `kanji` list).
-- NHK16 raises `IndexError`, and the whole response 500s, when only non-headword entries match (e.g. 位/い). There are 74 such pairs.
-- NHK16 comma-joined `kanji` strings never match.
 - Unknown dict name in `/utterances/...` gives a 500, not a 404.
 - Pitch data (`pitchAccent`, `pitch_number`) is available in all three dicts but not exposed in source names.

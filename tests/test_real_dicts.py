@@ -207,3 +207,23 @@ def test_audio(client):
     assert "Expires" in resp.headers
     assert "public" in resp.headers["Cache-Control"]
 
+
+
+@pytest.mark.parametrize(
+    "term, reading", [("テレビ", "テレビ"), ("ありがとう", "ありがとう"), ("コーヒー", "コーヒー")]
+)
+def test_nhk16__kana_only_words(client, term, reading):
+    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
+    assert any(s["name"].startswith("[nhk16]") for s in resp.json["audioSources"])
+
+
+@pytest.mark.parametrize("term", ["係", "掛"])
+def test_nhk16__comma_joined_kanji(client, term):
+    resp = client.get("/audio.json", query_string={"term": term, "reading": "かかり"})
+    assert any(s["name"].startswith("[nhk16]") for s in resp.json["audioSources"])
+
+
+@pytest.mark.parametrize("term, reading", [("位", "い"), ("型", "がた"), ("あったかい", "あったかい")])
+def test_nhk16__non_headword_entries_do_not_500(client, term, reading):
+    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
+    assert resp.status_code == 200

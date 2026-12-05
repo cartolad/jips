@@ -29,6 +29,16 @@ class InvalidIDException(Exception):
     pass
 
 
+def _index_schema_version(index_path: Path) -> int | None:
+    try:
+        with sqlite3.connect(index_path) as conn:
+            row = conn.execute("PRAGMA user_version").fetchone()
+        conn.close()
+    except sqlite3.DatabaseError:
+        return None
+    return row[0] if row else None
+
+
 class DictClient(ABC):
     name: str
 
@@ -48,6 +58,15 @@ class DictClient(ABC):
 class NHK16Client(DictClient):
     """This client is for the nhk16.zip format - with an "entries.json" file."""
 
+    # Bump when the on-disk index schema or entry normalisation changes so
+    # stale caches rebuild.
+    _SCHEMA_VERSION = 2
+
+    # NHK16 sometimes stores alternative spellings as one string joined with a
+    # fullwidth comma ("係，掛"). "・" is not split: it joins the parts of a
+    # single name (韓国・朝鮮語).
+    _KANJI_SEPARATOR = "，"
+
     def __init__(self, zipfile_path: Path):
         self.name = "nhk16"
         self.zipfile_path = zipfile_path
@@ -55,12 +74,25 @@ class NHK16Client(DictClient):
         self._ensure_index()
         self.internal_id_regex = re.compile("^[0-9]+")
 
+    @classmethod
+    def _normalise_entry(cls, entry: dict) -> dict:
+        entry["kanji"] = [
+            spelling
+            for kanji in entry.get("kanji", [])
+            for spelling in kanji.split(cls._KANJI_SEPARATOR)
+            if spelling
+        ]
+        return entry
+
     def _ensure_index(self) -> None:
-        if self.index_path.exists():
+        if (
+            self.index_path.exists()
+            and _index_schema_version(self.index_path) == self._SCHEMA_VERSION
+        ):
             logger.info("index found")
             return
 
-        logger.info("index not found - building")
+        logger.info("index not found or outdated - building")
         stmt = "INSERT INTO entries (entry) VALUES (?);"
         create_table_stmt = """CREATE TABLE entries (
             entry JSON
@@ -70,13 +102,21 @@ class NHK16Client(DictClient):
             "CREATE INDEX idx_entries_kana ON entries (json_extract(entry, '$.kana'));"
         )
 
-        with sqlite3.connect(self.index_path) as conn:
+        temp_index_path = Path(f"{self.index_path}.{os.getpid()}")
+        temp_index_path.unlink(missing_ok=True)
+        with sqlite3.connect(temp_index_path) as conn:
             conn.execute(create_table_stmt)
             with ZipFile(self.zipfile_path) as zipfile:
                 with zipfile.open("nhk16/entries.json") as entries_f:
-                    entries = [(json.dumps(e),) for e in json.load(entries_f)]
+                    entries = [
+                        (json.dumps(self._normalise_entry(e)),)
+                        for e in json.load(entries_f)
+                    ]
                     conn.executemany(stmt, entries)
             conn.execute(index_1_stmt)
+            conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
+        conn.close()
+        os.replace(temp_index_path, self.index_path)
 
     def stats(self) -> dict:
         stmt = """
@@ -113,25 +153,39 @@ class NHK16Client(DictClient):
         }
 
     def get_utterances(self, expression: str, reading: str) -> list[Utterance]:
+        # An entry matches if it lists the term among its spellings. Kana-only
+        # entries have an empty kanji list; Yomitan sends term == reading for
+        # those, so they match only then. A kanji term never matches a
+        # kana-only entry, and a kana term never matches an entry with kanji:
+        # either could be a homophone with a different pitch.
         stmt = """
-        SELECT *
+        SELECT entry
         FROM entries
         WHERE
-        json_extract(entry, '$.kana') = ?
-        AND EXISTS (
-        SELECT 1
-        FROM json_each(json_extract(entry, '$.kanji'))
-        WHERE json_each.value = ?
+        json_extract(entry, '$.kana') = :reading
+        AND (
+          EXISTS (
+            SELECT 1
+            FROM json_each(json_extract(entry, '$.kanji'))
+            WHERE json_each.value = :term
+          )
+          OR (
+            :term = :reading
+            AND json_array_length(json_extract(entry, '$.kanji')) = 0
+          )
         );
         """
         with sqlite3.connect(self.index_path) as conn:
-            cur = conn.execute(stmt, (reading, expression))
+            cur = conn.execute(stmt, {"term": expression, "reading": reading})
             entries = [json.loads(row[0]) for row in cur.fetchall()]
 
-        if len(entries) == 0:
-            return entries
-
+        # Only "headword" entries carry audio. "counter" and "reference"
+        # entries have none, and a reference points at a different
+        # pronunciation (おゆうや -> おゆや), so it is not followed.
         headwords = [e for e in entries if e.get("type") == "headword"]
+
+        if len(headwords) == 0:
+            return []
 
         if len(headwords) > 1:
             raise AmbiguityException("part of speech needed to determine audio")
@@ -183,7 +237,7 @@ class IndexJsonClient(DictClient):
     def _ensure_index(self) -> None:
         if (
             self.index_path.exists()
-            and self._index_schema_version() == self._SCHEMA_VERSION
+            and _index_schema_version(self.index_path) == self._SCHEMA_VERSION
         ):
             logger.info("index found for %s", self.name)
             return
@@ -247,14 +301,6 @@ class IndexJsonClient(DictClient):
             )
             conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
         os.replace(temp_index_path, self.index_path)
-
-    def _index_schema_version(self) -> int | None:
-        try:
-            with sqlite3.connect(self.index_path) as conn:
-                row = conn.execute("PRAGMA user_version").fetchone()
-        except sqlite3.DatabaseError:
-            return None
-        return row[0] if row else None
 
     def _resolve_ref(
         self, ref: str, media_files: set[str]

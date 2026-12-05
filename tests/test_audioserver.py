@@ -186,27 +186,50 @@ def test_nhk16__ambiguous_headwords_skipped(client, audiojson_schema):
     assert urls_from(sources, "nhk16") == []
 
 
-# --- known bugs (strict xfail: these start failing once fixed) ---------------
-
-
-@pytest.mark.xfail(strict=True, reason="NHK16 lookup requires the term in kanji[]")
 def test_nhk16__kana_only_word(client):
+    """NHK16 kana-only entries have an empty kanji list; Yomitan sends
+    term == reading for them (JAP-36)."""
     sources = get_sources(client, "コーヒー", "コーヒー")
     assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115150000.mp3"]
 
 
-@pytest.mark.xfail(
-    strict=True, raises=IndexError, reason="no 'headword' entry -> headwords[0]"
-)
-def test_nhk16__counter_only_entry_does_not_500(client):
-    sources = get_sources(client, "位", "い")
+def test_nhk16__kana_query_does_not_match_kanji_homophones(client):
+    """はし written in kana could be 橋, 箸 or 端 (three pitches): NHK has no
+    kana-only はし entry, so it must not guess."""
+    sources = get_sources(client, "はし", "はし")
     assert urls_from(sources, "nhk16") == []
 
 
-@pytest.mark.xfail(strict=True, reason="NHK16 kanji[] can be one comma-joined string")
-def test_nhk16__comma_joined_kanji(client):
-    sources = get_sources(client, "此", "これ")
+def test_nhk16__kanji_term_does_not_match_kana_only_entry(client):
+    """A kanji term is only matched against entries listing that kanji, even
+    when NHK has a kana-only entry with the same reading."""
+    sources = get_sources(client, "有難う", "ありがとう")
+    assert urls_from(sources, "nhk16") == []
+
+
+@pytest.mark.parametrize("term", ["是", "之", "此"])
+def test_nhk16__comma_joined_kanji(client, term):
+    """NHK16 sometimes stores alternative spellings as one "是，之，此" string
+    (JAP-38)."""
+    sources = get_sources(client, term, "これ")
     assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115155000.mp3"]
+
+
+def test_nhk16__middle_dot_kanji_not_split(client):
+    """・ joins parts of one name (韓国・朝鮮語), so it is not a separator."""
+    assert urls_from(get_sources(client, "韓国", "かんこく・ちょうせんご"), "nhk16") == []
+    sources = get_sources(client, "韓国・朝鮮語", "かんこく・ちょうせんご")
+    assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115156000.mp3"]
+
+
+@pytest.mark.parametrize("term, reading", [("位", "い"), ("おゆうや", "おゆうや")])
+def test_nhk16__non_headword_entries_do_not_500(client, term, reading):
+    """Counter and reference entries have no audio; when only they match, NHK16
+    returns nothing instead of crashing the whole response (JAP-37)."""
+    assert urls_from(get_sources(client, term, reading), "nhk16") == []
+
+
+# --- known bugs (strict xfail: these start failing once fixed) ---------------
 
 
 @pytest.mark.xfail(

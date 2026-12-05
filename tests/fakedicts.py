@@ -76,10 +76,16 @@ NHK16_ENTRIES = [
     _nhk_entry(
         "せ", ["背"], [("20171115153000.mp3", 1, False), ("20171115153001.mp3", 0, True)]
     ),
-    # matched only by a non-headword entry (no headword exists for it)
-    _nhk_entry("い", ["位"], [("20171115154000.mp3", 1, False)], type_="counter"),
+    # non-headword entries carry no audio and no headword exists for them
+    _nhk_entry("い", ["位"], [], type_="counter"),
+    # a kana-only "reference" entry pointing at another spelling
+    _nhk_entry("おゆうや", [], [], type_="reference"),
     # several kanji spellings stored as one comma-joined string
     _nhk_entry("これ", ["是，之，此"], [("20171115155000.mp3", 0, False)]),
+    # kana-only entry; there is no 有難う spelling in NHK16
+    _nhk_entry("ありがとう", [], [("20171115157000.mp3", 2, False)]),
+    # ・ is part of the name, not a separator
+    _nhk_entry("かんこく・ちょうせんご", ["韓国・朝鮮語"], [("20171115156000.mp3", 5, False)]),
     # used by the real-data test for /utterances
     _nhk_entry("ひょうじ", ["表示"], [("20171115151714.mp3", 0, False)]),
 ]
