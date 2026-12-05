@@ -1,5 +1,7 @@
 """Tests against the fake dictionaries in fakedicts.py (these run in CI)."""
 
+from zipfile import ZipFile
+
 import pytest
 from jsonschema import validate
 
@@ -96,6 +98,24 @@ def test_utterance_file(client, url):
     assert resp.headers["Content-Type"] == "audio/mpeg"
     assert "Expires" in resp.headers
     assert "public" in resp.headers["Cache-Control"]
+
+
+def test_utterance_file__bytes_match_zip(client, fake_dicts):
+    """Every clip served is byte-identical to the ZIP member, whether it is
+    deflated or stored."""
+    checked = 0
+    for name, dict_client in fake_dicts.items():
+        with ZipFile(dict_client.zipfile_path) as zf:
+            for member in zf.namelist():
+                prefix = f"{name}/media/"
+                if not member.startswith(prefix):
+                    continue
+                stem, ext = member.removeprefix(prefix).rsplit(".", 1)
+                resp = client.get(f"/utterances/{name}/{stem}.{ext}")
+                assert resp.status_code == 200, member
+                assert resp.data == zf.read(member), member
+                checked += 1
+    assert checked > 20
 
 
 def test_audiojson__tier_ordering(client):

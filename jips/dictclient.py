@@ -6,12 +6,12 @@ from zipfile import ZipFile
 from logging import getLogger
 from contextlib import closing
 from dataclasses import dataclass
-import subprocess
 import io
 import os
 import re
 
 from .enums import AudioFormat
+from .zipmedia import ZipMedia
 
 logger = getLogger(__name__)
 
@@ -98,8 +98,7 @@ class NHK16Client(DictClient):
         self.zipfile_path = zipfile_path
         self.index_path = self.zipfile_path.parent / f"{self.zipfile_path.stem}.sqlite3"
         self._ensure_index()
-        # Anchored at both ends: the id is passed to `unzip`, which treats
-        # *, ? and [ as wildcards.
+        self.media = ZipMedia(zipfile_path, "nhk16/media/")
         self.internal_id_regex = re.compile("^[0-9]+$")
 
     @classmethod
@@ -261,15 +260,10 @@ class NHK16Client(DictClient):
     def get_audio_by_id(self, internal_id: str):
         if not self.internal_id_regex.match(internal_id):
             raise InvalidIDException(f"invalid id: {internal_id}")
-
-        # zipfile module is extremely slow for individual reads - so shell out
-        # to `unzip` as an optimisation
-        internal_path = f"nhk16/media/{internal_id}.mp3"
-        command = ["unzip", "-p", str(self.zipfile_path), internal_path]
-        result = subprocess.run(command, capture_output=True, check=False)
-        if result.returncode != 0:
+        audio = self.media.read(f"{internal_id}.mp3")
+        if audio is None:
             raise AudioNotFoundException(f"no audio file found for id: {internal_id}")
-        return io.BytesIO(result.stdout)
+        return io.BytesIO(audio)
 
 
 class IndexJsonClient(DictClient):
@@ -286,6 +280,7 @@ class IndexJsonClient(DictClient):
         self.internal_id_regex = re.compile(r"^[A-Za-z0-9]+(\+[A-Za-z0-9]+)*$")
         self.media_dir = "media"
         self._ensure_index()
+        self.media = ZipMedia(zipfile_path, f"{self.name}/{self.media_dir}/")
 
     def _ensure_index(self) -> None:
         if (
@@ -464,13 +459,8 @@ class IndexJsonClient(DictClient):
     def get_audio_by_id(self, internal_id: str):
         if not self.internal_id_regex.match(internal_id):
             raise InvalidIDException(f"invalid id: {internal_id}")
-
-        # zipfile module is extremely slow for individual reads - so shell out
-        # to `unzip` as an optimisation
-        for ext in ("mp3", "ogg"):
-            internal_path = f"{self.name}/{self.media_dir}/{internal_id}.{ext}"
-            command = ["unzip", "-p", str(self.zipfile_path), internal_path]
-            result = subprocess.run(command, capture_output=True, check=False)
-            if result.returncode == 0:
-                return io.BytesIO(result.stdout)
+        for fmt in AudioFormat:
+            audio = self.media.read(f"{internal_id}.{fmt.value}")
+            if audio is not None:
+                return io.BytesIO(audio)
         raise AudioNotFoundException(f"no audio file found for id: {internal_id}")

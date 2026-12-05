@@ -20,12 +20,27 @@ Layouts (as found in the real files):
 
 import json
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 
 def fake_mp3(label: str) -> bytes:
-    # Starts with an ID3 tag header so it "looks like" an mp3 to the tests.
-    return b"ID3" + label.encode()
+    # Starts with an ID3 tag header so it "looks like" an mp3 to the tests;
+    # padded so deflate has something to compress.
+    return b"ID3" + label.encode() + bytes(range(256)) * 4
+
+
+# The real ZIPs deflate their media (and store a couple of members), so the
+# fakes do the same: one media file per ZIP is stored uncompressed.
+STORED_MEDIA = {
+    "nhk16/media/20171206152741.mp3",
+    "daijisen/media/s00033728.mp3",
+    "shinmeikai8/media/00607.mp3",
+}
+
+
+def _write_media(zf: ZipFile, path: str, data: bytes) -> None:
+    compress_type = ZIP_STORED if path in STORED_MEDIA else ZIP_DEFLATED
+    zf.writestr(path, data, compress_type=compress_type)
 
 
 def _nhk_entry(kana, kanji, accents, type_="headword", usage=None):
@@ -173,7 +188,7 @@ def _write_nhk16(path: Path) -> None:
             accent["soundFile"] for entry in NHK16_ENTRIES for accent in entry["accents"]
         }
         for sound_file in sorted(sound_files):
-            zf.writestr(f"nhk16/media/{sound_file}", fake_mp3(sound_file))
+            _write_media(zf, f"nhk16/media/{sound_file}", fake_mp3(sound_file))
 
 
 def _write_index_json(path: Path, name: str, headwords: dict, files: dict) -> None:
@@ -187,7 +202,7 @@ def _write_index_json(path: Path, name: str, headwords: dict, files: dict) -> No
         for ref in files:
             # media ships as .mp3 regardless of the ref's extension
             media_name = ref.rsplit(".", 1)[0] + ".mp3"
-            zf.writestr(f"{name}/media/{media_name}", fake_mp3(media_name))
+            _write_media(zf, f"{name}/media/{media_name}", fake_mp3(media_name))
 
 
 def build_fake_dicts(directory: Path) -> Path:

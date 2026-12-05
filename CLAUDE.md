@@ -11,6 +11,7 @@ jips is a local HTTP audio server that serves Japanese word pronunciations for u
   - `NHK16Client` — `nhk16.zip` (`nhk16/entries.json`)
   - `IndexJsonClient` — the version-2 `index.json` format (`daijisen.zip`, `shinmeikai8.zip`)
   - Each client builds a sibling `<stem>.sqlite3` index on first load. **Delete it after replacing a ZIP.**
+- `jips/zipmedia.py` — `ZipMedia`: reads the ZIP's file index once at startup, then serves a member with a positioned read and an in-memory inflate (~0.2ms, vs ~14ms for `unzip`, which rescans the whole index for each of the 60–100k members)
 - `jips/enums.py` — `AudioFormat` enum (MP3/OGG)
 - `jips/exc.py` — `AmbiguityException` (a dict that can't choose is skipped for that lookup)
 - `jips/templates/index.html` — status page
