@@ -13,7 +13,7 @@ jips is a local HTTP audio server that serves Japanese word pronunciations for u
   - Each client builds a sibling `<stem>.sqlite3` index on first load. **Delete it after replacing a ZIP.**
 - `jips/zipmedia.py` — `ZipMedia`: reads the ZIP's file index once at startup, then serves a member with a positioned read and an in-memory inflate (~0.2ms, vs ~14ms for `unzip`, which rescans the whole index for each of the 60–100k members)
 - `jips/enums.py` — `AudioFormat` enum (MP3/OGG)
-- `jips/templates/index.html` — status page
+- `jips/templates/index.html` — web UI: lookup with playable clips and pitch patterns, dictionary stats, Yomitan setup. Styled with Pico CSS kept in the repo at `jips/static/pico/` (no CDN, so it works offline)
 - `bin/audioserver` — launches gunicorn on port 1989 with `--preload`: the master builds indexes and reads ZIP directories once, then forks 2 workers. State opened at import must be fork-safe (`ZipMedia` uses `os.pread`; `DictClient._db()` keys sqlite connections by pid)
 
 ## How Yomitan calls us

@@ -420,3 +420,29 @@ def test_utterance_file__not_found(client, url):
 )
 def test_utterance_file__invalid_id(client, url):
     assert client.get(url).status_code == 400
+
+
+def test_index__lookup_shows_playable_clips(client):
+    resp = client.get("/", query_string={"term": "箸", "reading": "はし"})
+    assert resp.status_code == 200
+    page = resp.get_data(as_text=True)
+    assert "は＼し" in page
+    assert page.count("<audio") == len(get_sources(client, "箸", "はし"))
+    assert "/utterances/" in page
+
+
+def test_index__kana_term_reading_defaults_to_term(client):
+    page = client.get("/", query_string={"term": "コーヒー"}).get_data(as_text=True)
+    assert "コーヒ＼ー" in page
+
+
+def test_index__no_audio_explains_why(client):
+    page = client.get("/", query_string={"term": "はし"}).get_data(as_text=True)
+    assert "<audio" not in page and "won't guess" in page
+
+
+def test_index__stylesheet_is_served_locally(client):
+    page = client.get("/").get_data(as_text=True)
+    assert "/static/pico/pico.min.css" in page and "https://" not in page.split("<body")[0]
+    css = client.get("/static/pico/pico.min.css")
+    assert css.status_code == 200 and b"Pico CSS" in css.data

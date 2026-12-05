@@ -1,27 +1,94 @@
-<!--- -*- mode: jinja2 -*- --->
+<!-- -*- mode: jinja2 -*- -->
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
-    <title>Jips</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% if term %}{{ term }} · {% endif %}Jips</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='pico/pico.min.css') }}">
+    <style>
+      :root { --pico-font-size: 106.25%; }
+      main.container { max-width: 52rem; }
+      .pattern { font-size: 1.6rem; letter-spacing: .05em; font-family: "Noto Sans JP", "Hiragino Sans", sans-serif; }
+      .pitch { font-family: var(--pico-font-family-monospace); color: var(--pico-muted-color); }
+      .source { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--pico-muted-color); }
+      .clip { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; align-items: center; }
+      .clip audio { grid-column: 1 / -1; width: 100%; height: 2.5rem; }
+      .clip.first { border-left: 4px solid var(--pico-primary); }
+      .clip.ambiguous { border-left: 4px solid var(--pico-del-color); }
+      .note { grid-column: 1 / -1; margin: 0; }
+      article { margin-bottom: 1rem; }
+      code.url { word-break: break-all; }
+      td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    </style>
   </head>
   <body>
-    <h1>Jips</h1>
-    <h2>Dictionaries loaded</h2>
-    <ol>
-      <ul>
-        {% for dict in dicts.keys() %}
-        <li>{{ dict }}</li>
-        {% endfor %}
-      </ul>
-    </ol>
+    <main class="container">
+      <hgroup>
+        <h1>Jips</h1>
+        <p>Japanese word pronunciations from local dictionaries</p>
+      </hgroup>
 
-    <h2>Lookup audio</h2>
-    <form action="/audio.json" method="get">
-      <label for="term">Term:</label>
-      <input type="text" id="term" name="term">
-      <label for="reading">Reading:</label>
-      <input type="text" id="reading" name="reading">
-      <input type="submit" value="Lookup">
-    </form>
+      <form method="get" action="{{ url_for('index') }}" role="search">
+        <input type="search" name="term" value="{{ term }}" placeholder="Term, e.g. 箸" aria-label="Term" autofocus>
+        <input type="search" name="reading" value="{{ reading }}" placeholder="Reading, e.g. はし" aria-label="Reading">
+        <input type="submit" value="Look up">
+      </form>
+      <small>Leave the reading empty for a kana word.</small>
+
+      {% if results is not none %}
+      <section>
+        <h2>{{ term }}{% if reading != term %} <small>({{ reading }})</small>{% endif %}</h2>
+        {% if not results %}
+        <p>No audio. Either no dictionary has this word, or it can't be told apart from a homophone with a different pitch, so Jips won't guess.</p>
+        {% endif %}
+        {% for r in results %}
+        <article class="clip{% if loop.first and not r.ambiguous %} first{% endif %}{% if r.ambiguous %} ambiguous{% endif %}">
+          <div>
+            <div class="source">{{ r.source }} · tier {{ r.tier }}{% if loop.first %} · plays first in Yomitan{% endif %}</div>
+            <span class="pattern">{{ r.pattern or reading }}</span>
+          </div>
+          <span class="pitch">{% if r.pitch %}[{{ r.pitch }}]{% else %}pitch unknown{% endif %}</span>
+          {% if r.note %}<p class="note"><mark>depends on meaning</mark> {{ r.note }}</p>{% endif %}
+          <audio controls preload="none" src="{{ r.url }}"></audio>
+        </article>
+        {% endfor %}
+        <p><small><a href="{{ url_for('audio_json', term=term, reading=reading) }}">View as JSON</a></small></p>
+      </section>
+      {% endif %}
+
+      <details>
+        <summary>Reading the pitch patterns</summary>
+        <p>＼ marks where the pitch drops, after that mora. ￣ means it never drops (heiban, [0]).</p>
+        <table>
+          <tbody>
+            <tr><td class="pattern">は＼し</td><td>[1]</td><td>箸 chopsticks: high, then drops</td></tr>
+            <tr><td class="pattern">はし＼</td><td>[2]</td><td>橋 bridge: drops on a following particle (はしが)</td></tr>
+            <tr><td class="pattern">はし￣</td><td>[0]</td><td>端 edge: never drops</td></tr>
+          </tbody>
+        </table>
+        <p><small>[1,0] means either is accepted. [2+0] is a phrase with two accent units.</small></p>
+      </details>
+
+      <details>
+        <summary>Set up Yomitan</summary>
+        <p>In Yomitan: Settings › Audio › Configure audio playback sources, add a <em>Custom URL (JSON)</em> source with:</p>
+        <p><code class="url">{{ yomitan_url }}</code></p>
+      </details>
+
+      <h2>Dictionaries</h2>
+      <figure>
+        <table class="striped">
+          <thead><tr><th>Dictionary</th><th>Tier</th><th class="num">Words</th><th class="num">Clips</th></tr></thead>
+          <tbody>
+            {% for name, s in stats.items() %}
+            <tr><td>{{ name }}</td><td>{{ tiers.get(name, "–") }}</td><td class="num">{{ "{:,}".format(s.words) }}</td><td class="num">{{ "{:,}".format(s.sounds) }}</td></tr>
+            {% else %}
+            <tr><td colspan="4">No dictionaries loaded. Put the ZIPs in the dict directory.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </figure>
+    </main>
   </body>
 </html>

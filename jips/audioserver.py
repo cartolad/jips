@@ -1,6 +1,7 @@
 from pathlib import Path
 from datetime import timedelta
 from logging import getLogger
+import functools
 import hashlib
 import os
 import random
@@ -160,11 +161,44 @@ def find_utterances(term: str, reading: str) -> list[Utterance]:
     return _rank_utterances(_drop_contradicted(utterances, reading))
 
 
+@functools.cache
+def _client_stats(client: DictClient) -> dict:
+    # several hundred ms on the real dicts, and fixed while the server runs
+    return client.stats()
+
+
 @audioserver.route("/")
 def index():
+    term = request.args.get("term", "").strip()
+    reading = request.args.get("reading", "").strip() or term
+    results = None
+    if term:
+        results = [
+            {
+                "source": u.source_dict,
+                "tier": SOURCE_TIERS.get(u.source_dict, 99),
+                "name": _source_name(u),
+                "pattern": pitch_pattern(u.reading, u.pitch),
+                "pitch": u.pitch,
+                "note": u.note,
+                "ambiguous": u.ambiguous,
+                "url": url_for(
+                    "utterance_file",
+                    dict_name=u.source_dict,
+                    internal_id=u.source_dict_id,
+                    ext=u.audio_format.value,
+                ),
+            }
+            for u in find_utterances(term, reading)
+        ]
     return render_template(
         "index.html",
-        dicts=dicts,
+        term=term,
+        reading=reading if term else "",
+        results=results,
+        stats={name: _client_stats(client) for name, client in dicts.items()},
+        tiers=SOURCE_TIERS,
+        yomitan_url=url_for("audio_json", _external=True) + "?term={term}&reading={reading}",
     )
 
 
@@ -175,7 +209,7 @@ def ok():
 
 @audioserver.route("/stats")
 def stats():
-    return {name: client.stats() for name, client in dicts.items()}
+    return {name: _client_stats(client) for name, client in dicts.items()}
 
 
 @audioserver.route("/audio.json")
