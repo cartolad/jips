@@ -46,6 +46,10 @@ class InvalidIDException(Exception):
     pass
 
 
+class AudioNotFoundException(Exception):
+    pass
+
+
 def _is_kana(text: str) -> bool:
     """True if text is all hiragana/katakana (including ー and small kana)."""
     return bool(text) and all("\u3041" <= ch <= "\u30ff" for ch in text)
@@ -94,7 +98,9 @@ class NHK16Client(DictClient):
         self.zipfile_path = zipfile_path
         self.index_path = self.zipfile_path.parent / f"{self.zipfile_path.stem}.sqlite3"
         self._ensure_index()
-        self.internal_id_regex = re.compile("^[0-9]+")
+        # Anchored at both ends: the id is passed to `unzip`, which treats
+        # *, ? and [ as wildcards.
+        self.internal_id_regex = re.compile("^[0-9]+$")
 
     @classmethod
     def _normalise_entry(cls, entry: dict) -> dict:
@@ -254,13 +260,15 @@ class NHK16Client(DictClient):
 
     def get_audio_by_id(self, internal_id: str):
         if not self.internal_id_regex.match(internal_id):
-            raise InvalidIDException("invalid id: %s", internal_id)
+            raise InvalidIDException(f"invalid id: {internal_id}")
 
         # zipfile module is extremely slow for individual reads - so shell out
         # to `unzip` as an optimisation
         internal_path = f"nhk16/media/{internal_id}.mp3"
-        command = ["unzip", "-p", self.zipfile_path, internal_path]
-        result = subprocess.run(command, capture_output=True, check=True)
+        command = ["unzip", "-p", str(self.zipfile_path), internal_path]
+        result = subprocess.run(command, capture_output=True, check=False)
+        if result.returncode != 0:
+            raise AudioNotFoundException(f"no audio file found for id: {internal_id}")
         return io.BytesIO(result.stdout)
 
 
@@ -465,4 +473,4 @@ class IndexJsonClient(DictClient):
             result = subprocess.run(command, capture_output=True, check=False)
             if result.returncode == 0:
                 return io.BytesIO(result.stdout)
-        raise InvalidIDException(f"no audio file found for id: {internal_id}")
+        raise AudioNotFoundException(f"no audio file found for id: {internal_id}")

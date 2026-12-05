@@ -70,6 +70,6 @@ Mirrors `.claude/settings.local.json`:
 - pytest + pytest-flask for tests
 - CI: GitHub Actions (`.github/workflows/ci.yml`) runs `uv run tox` on pushes to main and on PRs
 
-## Known Issues (each has a strict-xfail test in `tests/test_audioserver.py`)
+## Correctness principle
 
-- Unknown dict name in `/utterances/...` gives a 500, not a 404.
+The user can't judge pitch by ear, so a wrong-pitch clip is worse than no clip. When a lookup can't be resolved to one word (homophones under a kana headword, kana term vs kanji entries), return nothing from that dict. When the pitch depends on a meaning Yomitan doesn't send, return the clips labelled and sorted last. Check every lookup change with `scripts/audit_lookups.py` before and after.

@@ -346,10 +346,29 @@ def test_pitch__majority_plays_first(client, term, reading, first):
     assert names[-1].startswith("[shinmeikai8]")
 
 
-# --- known bugs (strict xfail: these start failing once fixed) ---------------
+# --- /utterances errors (JAP-39, JAP-40) -------------------------------------
 
 
-@pytest.mark.xfail(strict=True, raises=KeyError, reason="unknown dict is a 500")
-def test_utterance_file__unknown_dict_404(client):
-    resp = client.get("/utterances/nosuchdict/00001.mp3")
-    assert resp.status_code == 404
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/utterances/nosuchdict/00001.mp3",  # unknown dict
+        "/utterances/nhk16/20171206152741.wav",  # unknown extension
+        "/utterances/nhk16/99999999999999.mp3",  # no such NHK16 clip
+        "/utterances/daijisen/s99999999.mp3",  # no such index.json clip
+    ],
+)
+def test_utterance_file__not_found(client, url):
+    assert client.get(url).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/utterances/nhk16/2017*.mp3",  # unzip would treat * as a wildcard
+        "/utterances/nhk16/20171206152741abc.mp3",
+        "/utterances/daijisen/s0003372%3F.mp3",  # ? (encoded)
+    ],
+)
+def test_utterance_file__invalid_id(client, url):
+    assert client.get(url).status_code == 400

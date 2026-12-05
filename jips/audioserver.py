@@ -8,6 +8,7 @@ import random
 from jips.enums import AudioFormat
 from jips.exc import AmbiguityException
 from jips.dictclient import (
+    AudioNotFoundException,
     DictClient,
     IndexJsonClient,
     InvalidIDException,
@@ -15,7 +16,7 @@ from jips.dictclient import (
     Utterance,
 )
 
-from flask import Flask, request, url_for, send_file, render_template
+from flask import Flask, abort, request, url_for, send_file, render_template
 
 audioserver = Flask(__name__)
 
@@ -168,14 +169,19 @@ def audio_json():
 
 @audioserver.route("/utterances/<dict_name>/<internal_id>.<ext>")
 def utterance_file(dict_name: str, internal_id: str, ext: str):
-    # FIXME: handle 404
-    audio_format = AudioFormat(ext)
-    # FIXME: handle unknown dict
-    dict_client = dicts[dict_name]
+    dict_client = dicts.get(dict_name)
+    if dict_client is None:
+        abort(404)
+    try:
+        audio_format = AudioFormat(ext)
+    except ValueError:
+        abort(404)
     try:
         audio = dict_client.get_audio_by_id(internal_id)
     except InvalidIDException:
         return "invalid id", 400
+    except AudioNotFoundException:
+        abort(404)
     return send_file(
         audio, mimetype=audio_format.mimetype(), max_age=ONE_YEAR_IN_SECONDS
     )
