@@ -21,7 +21,7 @@ import logging  # noqa: E402
 
 logging.disable(logging.WARNING)
 
-from jips.audioserver import _ordered_dict_clients, _rank_utterances, dicts  # noqa: E402
+from jips.audioserver import dicts, find_utterances  # noqa: E402
 
 
 def corpus() -> set[tuple[str, str]]:
@@ -64,26 +64,23 @@ def main() -> None:
     first_unconfirmed = 0
     unconfirmed_examples = []
     for term, reading in queries:
-        got_any = False
-        found_all = []
-        for client in _ordered_dict_clients(term, reading):
-            name = client.name
-            try:
-                found = client.get_utterances(term, reading)
-            except Exception:
-                errors[name] += 1
-                continue
-            found_all.extend(found)
-            if found:
-                answered[name] += 1
-                pitch_by_meaning[name] += any(u.ambiguous for u in found)
-                utterances[name] += len(found)
-                got_any = True
-        any_answer += got_any
+        try:
+            found_all = find_utterances(term, reading)
+        except Exception:
+            errors["any"] += 1
+            continue
+        by_dict: dict[str, list] = {}
+        for u in found_all:
+            by_dict.setdefault(u.source_dict, []).append(u)
+        for name, found in by_dict.items():
+            answered[name] += 1
+            pitch_by_meaning[name] += any(u.ambiguous for u in found)
+            utterances[name] += len(found)
+        any_answer += bool(found_all)
         with_pitch = {u.source_dict for u in found_all if u.pitch_numbers()}
         if len(with_pitch) >= 2:
             compared += 1
-            first = _rank_utterances(found_all)[0]
+            first = found_all[0]
             if not any(
                 first.pitch_numbers() & u.pitch_numbers()
                 for u in found_all
@@ -106,7 +103,7 @@ def main() -> None:
                 "answered": answered[name],
                 "utterances": utterances[name],
                 "pitch_depends_on_meaning": pitch_by_meaning[name],
-                "errors": errors[name],
+                "errors": errors["any"],
             }
             for name in sorted(dicts)
         },

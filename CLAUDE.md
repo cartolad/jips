@@ -72,4 +72,6 @@ Mirrors `.claude/settings.local.json`:
 
 ## Correctness principle
 
-The user can't judge pitch by ear, so a wrong-pitch clip is worse than no clip. When a lookup can't be resolved to one word (homophones under a kana headword, kana term vs kanji entries), return nothing from that dict. When the pitch depends on a meaning Yomitan doesn't send, return the clips labelled and sorted last. Check every lookup change with `scripts/audit_lookups.py` before and after.
+The user can't judge pitch by ear, so a wrong-pitch clip is worse than no clip. When a lookup can't be resolved to one word (homophones under a kana headword, kana term vs kanji entries), return nothing from that dict. When the pitch depends on a meaning Yomitan doesn't send, return the clips labelled and sorted last. A clip reached through a kana headword belongs to some kanji spelling (ため's only shinmeikai8 clip is 溜め's): `find_utterances` drops it when any dict knows another spelling of that reading with a different pitch (為 [2]), since the kana term could mean either. Check every lookup change with `scripts/audit_lookups.py` before and after; both scripts and `/audio.json` go through `find_utterances`.
+
+`scripts/anki_audio_audit.py` audits an Anki deck's audio against jips. It is strictly read-only: an AnkiConnect action allowlist, and media files are only read. **Never write to the user's Anki collection without explicit approval.**

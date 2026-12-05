@@ -30,6 +30,10 @@ class Utterance:
     # True when the dict holds several candidates with different pitch for
     # this term + reading and can't tell which is meant.
     ambiguous: bool = False
+    # Set when the clip was reached through a kana headword: the kanji
+    # spellings it belongs to (ため's clip belongs to 溜め). The kana term may
+    # mean another word, so /audio.json checks these against other dicts.
+    owners: frozenset[str] = frozenset()
     # Pitch accent (downstep position) as shown to the user: "0", "1,0"
     # (alternatives) or "2+0" (a phrase with two accent units); None if
     # unknown.
@@ -99,6 +103,12 @@ class DictClient(ABC):
 
     @abstractmethod
     def get_audio_by_id(self, internal_id: str):
+        ...
+
+    @abstractmethod
+    def pitches_by_spelling(self, reading: str) -> dict[str, frozenset[int]]:
+        """Every kanji spelling this dict has with ``reading``, and its
+        single-unit pitch numbers (empty if unknown)."""
         ...
 
 
@@ -282,6 +292,23 @@ class NHK16Client(DictClient):
             if not accent["notStandardButPermissible"]
         )
 
+    def pitches_by_spelling(self, reading: str) -> dict[str, frozenset[int]]:
+        stmt = "SELECT entry FROM entries WHERE json_extract(entry, '$.kana') = ?"
+        with self._db() as conn:
+            entries = [json.loads(row[0]) for row in conn.execute(stmt, (reading,))]
+        found: dict[str, set[int]] = {}
+        for entry in entries:
+            if entry.get("type") != "headword":
+                continue
+            pitches = {
+                accent["accent"][0]["pitchAccent"]
+                for accent in entry.get("accents", [])
+                if not accent["notStandardButPermissible"] and len(accent["accent"]) == 1
+            }
+            for spelling in entry.get("kanji", []):
+                found.setdefault(spelling, set()).update(pitches)
+        return {spelling: frozenset(p) for spelling, p in found.items()}
+
     def get_audio_by_id(self, internal_id: str):
         if not self.internal_id_regex.match(internal_id):
             raise InvalidIDException(f"invalid id: {internal_id}")
@@ -296,7 +323,7 @@ class IndexJsonClient(DictClient):
     shinmeikai8) - a per-dict media directory plus headword lookups."""
 
     # Bump when the on-disk index schema changes so stale caches rebuild.
-    _SCHEMA_VERSION = 4
+    _SCHEMA_VERSION = 5
 
     def __init__(self, zipfile_path: Path):
         self.name = zipfile_path.stem
@@ -371,8 +398,10 @@ class IndexJsonClient(DictClient):
                 "CREATE INDEX idx_headwords_headword_reading "
                 "ON headwords (headword, reading)"
             )
-            # for _one_word: which headwords list a given clip
+            # for _owners: which headwords list a given clip
             conn.execute("CREATE INDEX idx_headwords_id ON headwords (id, reading)")
+            # for pitches_by_spelling
+            conn.execute("CREATE INDEX idx_headwords_reading ON headwords (reading)")
             conn.executemany(
                 "INSERT INTO headwords (headword, id, ext, reading, pitch) "
                 "VALUES (?, ?, ?, ?, ?)",
@@ -414,7 +443,8 @@ class IndexJsonClient(DictClient):
         # a headword but have different readings (e.g. 柱: はしら / ちゅう /
         # じゅう).
         rows = self._lookup_headword(expression, reading)
-        if not rows or _is_kana(expression):
+        via_kana_headword = not rows or _is_kana(expression)
+        if via_kana_headword:
             # A kana headword lists the clips of every homophone (はし: 橋,
             # 箸, 端 with three different pitches), whether the term is kana
             # or we fall back to it because the kanji spelling isn't a
@@ -423,8 +453,9 @@ class IndexJsonClient(DictClient):
             # all share one pitch, or they all belong to one word. Several
             # pitches under a kanji headword are variants of the same word.
             rows = rows or self._lookup_headword(reading, reading)
-            if len({pitch for _, _, pitch in rows}) > 1 and not self._one_word(
-                [internal_id for internal_id, _, _ in rows], reading
+            owners = self._owners([internal_id for internal_id, _, _ in rows], reading)
+            if len({pitch for _, _, pitch in rows}) > 1 and not set.intersection(
+                *owners.values()
             ):
                 logger.debug(
                     "%s: homophones with different pitch for %s (%s)",
@@ -452,26 +483,40 @@ class IndexJsonClient(DictClient):
                     expression,
                     reading,
                     pitch=None if pitch in (None, "?") else pitch,
+                    owners=frozenset(owners[internal_id]) if via_kana_headword else frozenset(),
                 )
             )
         return utterances
 
-    def _one_word(self, internal_ids: list[str], reading: str) -> bool:
-        """True if some non-kana headword lists every one of these clips
-        (e.g. the clips under だいじ are all listed under 大事). A clip listed
-        only under kana headwords can't be attributed, so it fails."""
+    def _owners(self, internal_ids: list[str], reading: str) -> dict[str, set[str]]:
+        """For each clip, the non-kana headwords that list it (the clips under
+        だいじ all belong to 大事). Empty for a clip listed only under kana
+        headwords - a word this dict writes in kana."""
+        owners: dict[str, set[str]] = {internal_id: set() for internal_id in internal_ids}
+        if not internal_ids:
+            return owners
         placeholders = ",".join("?" * len(internal_ids))
         stmt = (
             "SELECT id, headword FROM headwords "
             f"WHERE reading = ? AND id IN ({placeholders})"
         )
         with self._db() as conn:
-            found = conn.execute(stmt, (reading, *internal_ids)).fetchall()
-        owners: dict[str, set[str]] = {internal_id: set() for internal_id in internal_ids}
-        for internal_id, headword in found:
-            if not _is_kana(headword):
-                owners[internal_id].add(headword)
-        return bool(set.intersection(*owners.values()))
+            for internal_id, headword in conn.execute(stmt, (reading, *internal_ids)):
+                if not _is_kana(headword):
+                    owners[internal_id].add(headword)
+        return owners
+
+    def pitches_by_spelling(self, reading: str) -> dict[str, frozenset[int]]:
+        stmt = "SELECT headword, pitch FROM headwords WHERE reading = ?"
+        found: dict[str, set[int]] = {}
+        with self._db() as conn:
+            for headword, pitch in conn.execute(stmt, (reading,)):
+                if _is_kana(headword):
+                    continue
+                numbers = found.setdefault(headword, set())
+                if pitch:
+                    numbers.update(int(p) for p in pitch.split(",") if p.isdigit())
+        return {spelling: frozenset(p) for spelling, p in found.items()}
 
     def _lookup_headword(
         self, headword: str, reading: str

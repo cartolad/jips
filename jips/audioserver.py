@@ -89,6 +89,31 @@ def _source_name(u: Utterance) -> str:
     return name
 
 
+def _drop_contradicted(utterances: list[Utterance], reading: str) -> list[Utterance]:
+    """Drop clips reached through a kana headword when another word with the
+    same reading has a different pitch, in any dict.
+
+    shinmeikai8's kana headword ため holds only 溜め's clip [0]; it agrees with
+    itself, but 為 (ため) is [2], and the kana term could mean either. Clips
+    whose pitch every other spelling of the reading shares are kept.
+    """
+    if not any(u.owners for u in utterances):
+        return utterances
+    spellings: dict[str, set[int]] = {}
+    for client in dicts.values():
+        for spelling, pitches in client.pitches_by_spelling(reading).items():
+            spellings.setdefault(spelling, set()).update(pitches)
+
+    def contradicted(u: Utterance) -> bool:
+        return any(
+            pitches and not (pitches & u.pitch_numbers())
+            for spelling, pitches in spellings.items()
+            if spelling not in u.owners
+        )
+
+    return [u for u in utterances if not (u.owners and contradicted(u))]
+
+
 def _rank_utterances(utterances: list[Utterance]) -> list[Utterance]:
     """Order utterances so the one Yomitan auto-plays is the safest bet.
 
@@ -125,6 +150,16 @@ def _rank_utterances(utterances: list[Utterance]) -> list[Utterance]:
     )
 
 
+def find_utterances(term: str, reading: str) -> list[Utterance]:
+    """Everything /audio.json returns for a lookup, best first."""
+    utterances = [
+        utterance
+        for dict_client in _ordered_dict_clients(term, reading)
+        for utterance in dict_client.get_utterances(term, reading)
+    ]
+    return _rank_utterances(_drop_contradicted(utterances, reading))
+
+
 @audioserver.route("/")
 def index():
     return render_template(
@@ -148,12 +183,6 @@ def audio_json():
     term = request.args["term"]
     reading = request.args["reading"]
 
-    utterances = [
-        utterance
-        for dict_client in _ordered_dict_clients(term, reading)
-        for utterance in dict_client.get_utterances(term, reading)
-    ]
-
     audio_sources = [
         {
             "name": _source_name(u),
@@ -165,7 +194,7 @@ def audio_json():
                 _external=True,
             ),
         }
-        for u in _rank_utterances(utterances)
+        for u in find_utterances(term, reading)
     ]
     return {"type": "audioSourceList", "audioSources": audio_sources}
 

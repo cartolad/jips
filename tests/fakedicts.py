@@ -112,6 +112,8 @@ NHK16_ENTRIES = [
     # dictionaries disagree on pitch: see DAIJISEN/SHINMEIKAI8 below
     _nhk_entry("なだれ", ["雪崩"], [("20171115160000.mp3", 0, False)]),
     _nhk_entry("あくび", ["欠伸"], [("20171115161000.mp3", 0, False)]),
+    # 為 (ため, "for the sake of") [2]: contradicts shinmeikai8's only ため clip
+    _nhk_entry("ため", ["為"], [("20171115162000.mp3", 2, False)]),
     # used by the real-data test for /utterances
     _nhk_entry("ひょうじ", ["表示"], [("20171115151714.mp3", 0, False)]),
 ]
@@ -165,6 +167,7 @@ SHINMEIKAI8_FILES = {
     "08000.mp3": _f("おぼん", 2, "おぼ＼ん"),
     "09000.mp3": _f("なだれ", 2, "なだ＼れ"),
     "09001.mp3": _f("あくび", 0, "あくび━"),
+    "00444.mp3": _f("ため", 0, "ため━"),  # 溜め ("reservoir")
 }
 
 SHINMEIKAI8_HEADWORDS = {
@@ -178,6 +181,9 @@ SHINMEIKAI8_HEADWORDS = {
     "だいじ": ["07564.mp3", "07565.mp3"],
     "雪崩": ["09000.mp3"],
     "欠伸": ["09001.mp3"],
+    # the kana headword ため holds only 溜め's clip: shinmeikai8 has no 為
+    "溜め": ["00444.mp3"],
+    "ため": ["00444.mp3"],
 }
 
 

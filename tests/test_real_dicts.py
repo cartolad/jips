@@ -255,3 +255,18 @@ def test_indexjson__kanji_homophones_get_their_own_clip(client, term, reading, d
     resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
     urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen]")]
     assert urls == [f"http://localhost/utterances/daijisen/{daijisen}.mp3"]
+
+
+@pytest.mark.parametrize("term", ["ため", "けんか"])
+def test_kana_headword_clip_of_another_word_not_offered(client, term):
+    """shinmeikai8's kana ため holds only 溜め [0]; 為 is [2]. けんか: 喧嘩 [0] vs
+    献花 [1]. The kana term could mean either, so no index.json clip."""
+    resp = client.get("/audio.json", query_string={"term": term, "reading": term})
+    names = [s["name"] for s in resp.json["audioSources"]]
+    assert not any(n.startswith(("[daijisen]", "[shinmeikai8]")) for n in names)
+
+
+@pytest.mark.parametrize("term", ["あそこ", "もちろん", "それ"])
+def test_kana_words_still_answered(client, term):
+    resp = client.get("/audio.json", query_string={"term": term, "reading": term})
+    assert resp.json["audioSources"]

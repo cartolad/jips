@@ -325,6 +325,19 @@ def test_indexjson__kana_headword_for_one_word_kept(client):
     ]
 
 
+def test_indexjson__kana_headword_clip_contradicted_by_other_dict(client):
+    """shinmeikai8's kana headword ため holds a single clip, 溜め's [0]. It
+    agrees with itself, but NHK16 knows 為 (ため) is [2]: the kana term could
+    mean either word, so the 溜め clip must not be offered for ため."""
+    assert urls_from(get_sources(client, "ため", "ため"), "shinmeikai8") == []
+
+
+def test_indexjson__kana_headword_clip_uncontradicted_kept(client):
+    """だいじ's clips belong to 大事 and no dictionary knows another word
+    read だいじ with a different pitch, so they stay."""
+    assert len(urls_from(get_sources(client, "だいじ", "だいじ"), "shinmeikai8")) == 2
+
+
 def test_indexjson__unknown_pitch_counts_as_different(client):
     """daijisen marks some pitches "?"; a kana headword mixing "?" with a
     known pitch is not trusted."""
