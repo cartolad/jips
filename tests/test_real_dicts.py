@@ -119,22 +119,22 @@ def test_audiojson__daijisen(client, audiojson_schema):
 
 def test_audiojson__daijisen_reading_disambiguation(client, audiojson_schema):
     """A headword shared by several readings must only return the requested
-    reading's audio: 柱 has じ / じゅう / ちゅう / はしら."""
-    resp = client.get("/audio.json", query_string={"term": "柱", "reading": "はしら"})
+    reading's audio: 角 has かく / かど / すみ."""
+    resp = client.get("/audio.json", query_string={"term": "角", "reading": "かど"})
     assert resp.status_code == 200
     validate(instance=resp.json, schema=audiojson_schema)
 
-    urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen] 柱")]
-    assert urls == ["http://localhost/utterances/daijisen/s00019163+s00019164.mp3"]
+    urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen] 角")]
+    assert urls == ["http://localhost/utterances/daijisen/s00000859.mp3"]
 
 
 def test_audiojson__daijisen_excludes_other_readings(client):
-    """部/ぶ must not return the べ audio that shares the 部 headword."""
-    resp = client.get("/audio.json", query_string={"term": "部", "reading": "ぶ"})
+    """生/なま must not return the せい / しょう / うぶ audio sharing the 生 headword."""
+    resp = client.get("/audio.json", query_string={"term": "生", "reading": "なま"})
     assert resp.status_code == 200
 
-    urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen] 部")]
-    assert urls == ["http://localhost/utterances/daijisen/s00005446+s00019366.mp3"]
+    urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen] 生")]
+    assert urls == ["http://localhost/utterances/daijisen/s00031998.mp3"]
 
 
 def test_audiojson__shinmeikai8_reading_disambiguation(client):
@@ -152,16 +152,13 @@ def test_audiojson__shinmeikai8_reading_disambiguation(client):
 
 
 def test_audio__daijisen_combined_url(client):
+    """部/ぶ's only daijisen clip is a joined "+" clip (two recordings with a
+    pause between): not offered, but still served, since existing Anki cards
+    and caches may link to it."""
     resp = client.get("/audio.json?term=%E9%83%A8&reading=%E3%81%B6")
-    assert resp.status_code == 200
-    sources = [
-        s
-        for s in resp.json["audioSources"]
-        if s["url"].endswith("/utterances/daijisen/s00005446+s00019366.mp3")
-    ]
-    assert len(sources) == 1
+    assert not [s for s in resp.json["audioSources"] if "+" in s["url"]]
 
-    mp3_resp = client.get(sources[0]["url"])
+    mp3_resp = client.get("/utterances/daijisen/s00005446+s00019366.mp3")
     assert mp3_resp.status_code == 200
     assert mp3_resp.data[:3] == b"ID3", "doesn't look like an mp3 file!"
 

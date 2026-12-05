@@ -467,6 +467,12 @@ class IndexJsonClient(DictClient):
 
         utterances = []
         for internal_id, ext, pitch in rows:
+            if "+" in internal_id:
+                # Daijisen's "+" refs are two recordings joined by about a
+                # second of silence - the word said twice, or another word
+                # after it. Not worth playing. (They still count above, and
+                # in pitches_by_spelling: their pitch data is fine.)
+                continue
             # AudioFormat enum values are lowercase, so use NAME lookup
             try:
                 audio_format = AudioFormat[ext.upper()]

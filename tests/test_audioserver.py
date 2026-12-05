@@ -150,7 +150,7 @@ def test_audiojson__tier_ordering(client):
         (
             "橋",
             ["/utterances/nhk16/20171115144019.mp3"],
-            ["/utterances/daijisen/s00019151+s00019152.mp3"],
+            [],  # daijisen's only 橋 clip is a joined "+" clip: not offered
             ["/utterances/shinmeikai8/00575.mp3"],
         ),
         (
@@ -446,3 +446,17 @@ def test_index__stylesheet_is_served_locally(client):
     assert "/static/pico/pico.min.css" in page and "https://" not in page.split("<body")[0]
     css = client.get("/static/pico/pico.min.css")
     assert css.status_code == 200 and b"Pico CSS" in css.data
+
+
+def test_daijisen__joined_clips_not_offered(client):
+    """Daijisen "+" refs are two recordings joined by about a second of
+    silence: the word said twice, or another word after it. Never wanted, so
+    they aren't offered."""
+    for term in ("橋", "はし"):
+        assert not [u for u in urls_from(get_sources(client, term, "はし"), "daijisen") if "+" in u]
+
+
+def test_daijisen__joined_clip_still_counts_for_homophones(client):
+    """Dropping 橋's joined clip [2] must not make kana はし look like it has
+    one pitch: daijisen still refuses the homophones."""
+    assert urls_from(get_sources(client, "はし", "はし"), "daijisen") == []
