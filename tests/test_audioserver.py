@@ -1,27 +1,34 @@
-import json
+"""Tests against the fake dictionaries in fakedicts.py (these run in CI)."""
 
 import pytest
 from jsonschema import validate
 
-from jips.audioserver import audioserver, dicts
-
-from .conftest import random_string, test_data_path
+from .conftest import random_string
 
 
-@pytest.fixture
-def app():
-    audioserver.config["TESTING"] = True
-    audioserver.config["DEBUG"] = False
-    return audioserver
+def get_sources(client, term, reading, schema=None):
+    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
+    assert resp.status_code == 200
+    if schema is not None:
+        validate(instance=resp.json, schema=schema)
+    return resp.json["audioSources"]
+
+
+def urls_from(sources, dict_name):
+    return sorted(
+        s["url"].removeprefix("http://localhost")
+        for s in sources
+        if s["name"].startswith(f"[{dict_name}]")
+    )
+
+
+# --- basic endpoints --------------------------------------------------------
 
 
 def test_ok(client):
     resp = client.get("/ok")
     assert resp.status_code == 200
-
-
-def test_dicts_loaded():
-    assert {"nhk16", "shinmeikai8", "daijisen"}.issubset(dicts.keys())
+    assert resp.json == {"ok": True}
 
 
 def test_index(client):
@@ -29,13 +36,17 @@ def test_index(client):
     assert resp.status_code == 200
 
 
+def test_dicts_loaded(fake_dicts):
+    assert set(fake_dicts) == {"nhk16", "shinmeikai8", "daijisen"}
+
+
 def test_stats(client):
     resp = client.get("/stats")
     assert resp.status_code == 200
-    assert {"nhk16", "shinmeikai8", "daijisen"}.issubset(resp.json.keys())
+    assert set(resp.json) == {"nhk16", "shinmeikai8", "daijisen"}
     for stats in resp.json.values():
-        assert isinstance(stats["words"], int)
-        assert isinstance(stats["sounds"], int)
+        assert isinstance(stats["words"], int) and stats["words"] > 0
+        assert isinstance(stats["sounds"], int) and stats["sounds"] > 0
 
 
 def test_audiojson__invalid_request(client):
@@ -43,203 +54,175 @@ def test_audiojson__invalid_request(client):
     assert resp.status_code == 400
 
 
-@pytest.fixture(scope="session")
-def audiojson_schema():
-    with open(
-        test_data_path / "yomitan-custom-audio-list-schema.json", "r"
-    ) as schema_f:
-        return json.load(schema_f)
-
-
 def test_audiojson__noaudio(client, audiojson_schema):
-    term = random_string()
-    reading = random_string()
-    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert resp.status_code == 200
-    validate(instance=resp.json, schema=audiojson_schema)
-
-
-def test_audio__success(client, audiojson_schema):
-    """Test that audio is found correctly when present"""
-    term = "引く"
-    reading = "ひく"
-    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert resp.status_code == 200
-    validate(instance=resp.json, schema=audiojson_schema)
-
-    expected = {
-        "type": "audioSourceList",
-        "audioSources": [
-            {
-                "name": "[daijisen] 引く",
-                "url": "http://localhost/utterances/daijisen/s00033728.mp3",
-            },
-            {
-                "name": "[nhk16] 引く",
-                "url": "http://localhost/utterances/nhk16/20171206152741.mp3",
-            },
-            {
-                "name": "[shinmeikai8] 引く",
-                "url": "http://localhost/utterances/shinmeikai8/00607.mp3",
-            },
-        ],
-    }
-    assert sorted(resp.json["audioSources"], key=lambda s: s["name"]) == sorted(
-        expected["audioSources"], key=lambda s: s["name"]
-    )
-
-    url = sorted(resp.json["audioSources"], key=lambda s: s["name"])[0]["url"]
-    assert url.startswith("http://localhost")
-
-    mp3_resp = client.get(url)
-    assert mp3_resp.status_code == 200
-    assert mp3_resp.data[:3] == b"ID3", "doesn't look like an mp3 file!"
-
-
-def test_audiojson__source_ordering_prefers_high_tiers(client):
-    term = "引く"
-    reading = "ひく"
-    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert resp.status_code == 200
-
-    source_names = [s["name"] for s in resp.json["audioSources"]]
-    # shinmeikai8 is tier 2: when nhk16 or daijisen also answer, every tier-1
-    # source must come before the shinmeikai8 source
-    tier2_idx = next(i for i, n in enumerate(source_names) if n.startswith("[shinmeikai8]"))
-    tier1_idxs = [
-        i for i, n in enumerate(source_names) if n.startswith("[nhk16]") or n.startswith("[daijisen]")
-    ]
-    assert tier1_idxs
-    assert all(i < tier2_idx for i in tier1_idxs), "shinmeikai8 must be ordered after tier-1 sources"
-
-    # ordering is deterministic for a given term/reading
-    again = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert source_names == [s["name"] for s in again.json["audioSources"]]
-
-
-def test_audiojson__shinmeikai8(client, audiojson_schema):
-    term = "引く"
-    reading = "ひく"
-    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert resp.status_code == 200
-    validate(instance=resp.json, schema=audiojson_schema)
-
-    sources = [s for s in resp.json["audioSources"] if s["name"] == "[shinmeikai8] 引く"]
-    assert len(sources) == 1
-    assert sources[0]["url"].endswith("/utterances/shinmeikai8/00607.mp3")
-
-    mp3_resp = client.get(sources[0]["url"])
-    assert mp3_resp.status_code == 200
-    assert mp3_resp.data[:3] == b"ID3", "doesn't look like an mp3 file!"
-
-
-def test_audiojson__daijisen(client, audiojson_schema):
-    term = "引く"
-    reading = "ひく"
-    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert resp.status_code == 200
-    validate(instance=resp.json, schema=audiojson_schema)
-
-    sources = [s for s in resp.json["audioSources"] if s["name"] == "[daijisen] 引く"]
-    assert len(sources) == 1
-    assert sources[0]["url"].endswith("/utterances/daijisen/s00033728.mp3")
-
-    mp3_resp = client.get(sources[0]["url"])
-    assert mp3_resp.status_code == 200
-    assert mp3_resp.data[:3] == b"ID3", "doesn't look like an mp3 file!"
-
-
-def test_audiojson__daijisen_reading_disambiguation(client, audiojson_schema):
-    """A headword shared by several readings must only return the requested
-    reading's audio: 柱 has じ / じゅう / ちゅう / はしら."""
-    resp = client.get("/audio.json", query_string={"term": "柱", "reading": "はしら"})
-    assert resp.status_code == 200
-    validate(instance=resp.json, schema=audiojson_schema)
-
-    urls = [s["url"] for s in resp.json["audioSources"] if s["name"] == "[daijisen] 柱"]
-    assert urls == ["http://localhost/utterances/daijisen/s00019163+s00019164.mp3"]
-
-
-def test_audiojson__daijisen_excludes_other_readings(client):
-    """部/ぶ must not return the べ audio that shares the 部 headword."""
-    resp = client.get("/audio.json", query_string={"term": "部", "reading": "ぶ"})
-    assert resp.status_code == 200
-
-    urls = [s["url"] for s in resp.json["audioSources"] if s["name"] == "[daijisen] 部"]
-    assert urls == ["http://localhost/utterances/daijisen/s00005446+s00019366.mp3"]
-
-
-def test_audiojson__shinmeikai8_reading_disambiguation(client):
-    """大事/だいじ must not return the おおごと audio."""
-    resp = client.get("/audio.json", query_string={"term": "大事", "reading": "だいじ"})
-    assert resp.status_code == 200
-
-    urls = [
-        s["url"] for s in resp.json["audioSources"] if s["name"] == "[shinmeikai8] 大事"
-    ]
-    assert sorted(urls) == [
-        "http://localhost/utterances/shinmeikai8/07564.mp3",
-        "http://localhost/utterances/shinmeikai8/07565.mp3",
-    ]
-
-
-def test_audio__daijisen_combined_url(client):
-    resp = client.get("/audio.json?term=%E9%83%A8&reading=%E3%81%B6")
-    assert resp.status_code == 200
-    sources = [
-        s
-        for s in resp.json["audioSources"]
-        if s["url"].endswith("/utterances/daijisen/s00005446+s00019366.mp3")
-    ]
-    assert len(sources) == 1
-
-    mp3_resp = client.get(sources[0]["url"])
-    assert mp3_resp.status_code == 200
-    assert mp3_resp.data[:3] == b"ID3", "doesn't look like an mp3 file!"
-
-
-def test_audio__repeat(client, audiojson_schema):
-    term = "引く"
-    reading = "ひく"
-    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert resp.status_code == 200
-    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
-    assert resp.status_code == 200
-
-
-def test_audio__headword_and_counter(client, audiojson_schema):
-    resp = client.get("/audio.json?term=%E9%83%A8&reading=%E3%81%B6")
-    assert resp.status_code == 200
-    validate(instance=resp.json, schema=audiojson_schema)
-
-
-def test_audiojson__ambiguous_dict_does_not_break_response(client, audiojson_schema):
-    # alternate examples:
-    # /audio.json?term=%E6%9C%AC%E9%A4%A8&reading=%E3%81%BB%E3%82%93%E3%81%8B%E3%82%93
-    # /audio.json?term=%E6%9E%9A&reading=%E3%81%BE%E3%81%84
-    # /audio.json?term=%E4%BD%95%E5%9B%9E&reading=%E3%81%AA%E3%82%93%E3%81%8B%E3%81%84
-    # NHK16 raises AmbiguityException for this term, but the other dictionaries
-    # still answer, so the endpoint must not 500.
-    resp = client.get(
-        "/audio.json?term=%E5%A4%A7%E4%BA%8B&reading=%E3%81%A0%E3%81%84%E3%81%98"
-    )
-    assert resp.status_code == 200
-    validate(instance=resp.json, schema=audiojson_schema)
-    assert len(resp.json["audioSources"]) > 0
-
-
-def test_audio(client):
-    resp = client.get("/utterances/nhk16/20171115151714.mp3")
-    assert resp.status_code == 200
-
-    # check content type is correct
-    assert resp.headers["Content-Type"] == "audio/mpeg"
-
-    # check cache headers are there
-    assert "Expires" in resp.headers
-    assert "public" in resp.headers["Cache-Control"]
+    sources = get_sources(client, random_string(), random_string(), audiojson_schema)
+    assert sources == []
 
 
 def test_audio_invalid_id(client):
     resp = client.get("/utterances/nhk16/ date .mp3")
     assert resp.status_code == 400
+
+
+# --- a simple word found in all dictionaries --------------------------------
+
+
+def test_audiojson__all_dicts(client, audiojson_schema):
+    sources = get_sources(client, "引く", "ひく", audiojson_schema)
+    assert sorted(s["name"] for s in sources) == [
+        "[daijisen] 引く",
+        "[nhk16] 引く",
+        "[shinmeikai8] 引く",
+    ]
+    assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171206152741.mp3"]
+    # daijisen refs say .ogg but the media shipped is .mp3
+    assert urls_from(sources, "daijisen") == ["/utterances/daijisen/s00033728.mp3"]
+    assert urls_from(sources, "shinmeikai8") == ["/utterances/shinmeikai8/00607.mp3"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/utterances/nhk16/20171206152741.mp3",
+        "/utterances/daijisen/s00033728.mp3",
+        "/utterances/daijisen/s00019151+s00019152.mp3",
+        "/utterances/shinmeikai8/00607.mp3",
+    ],
+)
+def test_utterance_file(client, url):
+    resp = client.get(url)
+    assert resp.status_code == 200
+    assert resp.data[:3] == b"ID3"
+    assert resp.headers["Content-Type"] == "audio/mpeg"
+    assert "Expires" in resp.headers
+    assert "public" in resp.headers["Cache-Control"]
+
+
+def test_audiojson__tier_ordering(client):
+    names = [s["name"] for s in get_sources(client, "引く", "ひく")]
+    # shinmeikai8 (tier 2) must come after every tier-1 source
+    assert names[-1] == "[shinmeikai8] 引く"
+    # and the order is deterministic for a given lookup
+    assert names == [s["name"] for s in get_sources(client, "引く", "ひく")]
+
+
+# --- homophones: same reading, different word, different pitch ---------------
+
+
+@pytest.mark.parametrize(
+    "term, nhk, daijisen, shinmeikai8",
+    [
+        (
+            "橋",
+            ["/utterances/nhk16/20171115144019.mp3"],
+            ["/utterances/daijisen/s00019151+s00019152.mp3"],
+            ["/utterances/shinmeikai8/00575.mp3"],
+        ),
+        (
+            "箸",
+            ["/utterances/nhk16/20171115144013.mp3"],
+            ["/utterances/daijisen/s00005114.mp3"],
+            ["/utterances/shinmeikai8/01857.mp3"],
+        ),
+    ],
+)
+def test_audiojson__homophones_not_mixed(client, term, nhk, daijisen, shinmeikai8):
+    sources = get_sources(client, term, "はし")
+    assert urls_from(sources, "nhk16") == nhk
+    assert urls_from(sources, "daijisen") == daijisen
+    assert urls_from(sources, "shinmeikai8") == shinmeikai8
+
+
+def test_audiojson__reading_disambiguation(client):
+    """端 is listed with はし and たん clips; はし must not get the たん audio."""
+    sources = get_sources(client, "端", "はし")
+    assert urls_from(sources, "daijisen") == ["/utterances/daijisen/s00019151.mp3"]
+
+
+def test_audiojson__reading_disambiguation_shinmeikai8(client):
+    """大事/だいじ must not return the おおごと audio."""
+    sources = get_sources(client, "大事", "だいじ")
+    assert urls_from(sources, "shinmeikai8") == [
+        "/utterances/shinmeikai8/07564.mp3",
+        "/utterances/shinmeikai8/07565.mp3",
+    ]
+
+
+# --- kana-only words ----------------------------------------------------------
+
+
+def test_audiojson__kana_only_word_indexjson(client):
+    """Yomitan sends term == reading for kana-only words."""
+    sources = get_sources(client, "コーヒー", "コーヒー")
+    assert urls_from(sources, "daijisen") == ["/utterances/daijisen/s00025435.mp3"]
+
+
+def test_audiojson__kanji_term_falls_back_to_kana_headword(client):
+    """有難う is only present under the headword ありがとう."""
+    sources = get_sources(client, "有難う", "ありがとう")
+    assert urls_from(sources, "daijisen") == ["/utterances/daijisen/s00000500.mp3"]
+
+
+# --- NHK16 specifics ----------------------------------------------------------
+
+
+def test_nhk16__multiple_accents_all_returned(client):
+    sources = get_sources(client, "お開き", "おひらき")
+    assert urls_from(sources, "nhk16") == [
+        "/utterances/nhk16/20171115152000.mp3",
+        "/utterances/nhk16/20171115152001.mp3",
+    ]
+
+
+def test_nhk16__nonstandard_accent_skipped(client):
+    sources = get_sources(client, "背", "せ")
+    assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115153000.mp3"]
+
+
+def test_nhk16__ambiguous_headwords_skipped(client, audiojson_schema):
+    """お盆 has two NHK headwords with different pitch; NHK16 is skipped rather
+    than guessing, and the response is still valid."""
+    sources = get_sources(client, "お盆", "おぼん", audiojson_schema)
+    assert urls_from(sources, "nhk16") == []
+
+
+# --- known bugs (strict xfail: these start failing once fixed) ---------------
+
+
+@pytest.mark.xfail(strict=True, reason="NHK16 lookup requires the term in kanji[]")
+def test_nhk16__kana_only_word(client):
+    sources = get_sources(client, "コーヒー", "コーヒー")
+    assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115150000.mp3"]
+
+
+@pytest.mark.xfail(
+    strict=True, raises=IndexError, reason="no 'headword' entry -> headwords[0]"
+)
+def test_nhk16__counter_only_entry_does_not_500(client):
+    sources = get_sources(client, "位", "い")
+    assert urls_from(sources, "nhk16") == []
+
+
+@pytest.mark.xfail(strict=True, reason="NHK16 kanji[] can be one comma-joined string")
+def test_nhk16__comma_joined_kanji(client):
+    sources = get_sources(client, "此", "これ")
+    assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115155000.mp3"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="reading-only fallback returns every homophone under the kana headword",
+)
+def test_indexjson__fallback_does_not_mix_homophones(client):
+    """筯 (a variant spelling) is not a headword, so the lookup falls back to the
+    kana headword はし - which holds 橋, 箸 and 端 with three different pitches.
+    Returning all of them means Yomitan may play the wrong pitch."""
+    sources = get_sources(client, "筯", "はし")
+    assert len(urls_from(sources, "daijisen")) <= 1
+    assert len(urls_from(sources, "shinmeikai8")) <= 1
+
+
+@pytest.mark.xfail(strict=True, raises=KeyError, reason="unknown dict is a 500")
+def test_utterance_file__unknown_dict_404(client):
+    resp = client.get("/utterances/nosuchdict/00001.mp3")
+    assert resp.status_code == 404

@@ -2,6 +2,7 @@ from pathlib import Path
 from datetime import timedelta
 from logging import getLogger
 import hashlib
+import os
 import random
 
 from jips.enums import AudioFormat
@@ -16,7 +17,9 @@ logger = getLogger(__name__)
 
 ONE_YEAR_IN_SECONDS = int(timedelta(days=366).total_seconds())
 
-dict_dir = (Path(__file__).parent.parent / "dicts").resolve()
+DEFAULT_DICT_DIR = (Path(__file__).parent.parent / "dicts").resolve()
+
+dict_dir = Path(os.environ.get("JIPS_DICT_DIR", DEFAULT_DICT_DIR)).resolve()
 
 
 def get_dict_client(path: Path) -> DictClient | None:
@@ -28,11 +31,16 @@ def get_dict_client(path: Path) -> DictClient | None:
         return None
 
 
-dicts = {}
-for dict_path in dict_dir.glob("*.zip"):
-    dict_client = get_dict_client(dict_path)
-    if dict_client is not None:
-        dicts[dict_path.stem] = dict_client
+def load_dicts(directory: Path) -> dict[str, DictClient]:
+    loaded = {}
+    for dict_path in sorted(directory.glob("*.zip")):
+        dict_client = get_dict_client(dict_path)
+        if dict_client is not None:
+            loaded[dict_path.stem] = dict_client
+    return loaded
+
+
+dicts = load_dicts(dict_dir)
 
 # Tier 1 sources are the highest-quality audio (nhk16, daijisen). Yomitan
 # plays the first source in the list by default, so tier-1 sources must always

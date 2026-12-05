@@ -19,3 +19,8 @@ dev = [
     "tox>=4.49.1",
     "tox-uv>=1.33.3",
 ]
+
+[tool.pytest.ini_options]
+markers = [
+    "real_dicts: test runs against the real dictionaries in dicts/ rather than the fakes",
+]

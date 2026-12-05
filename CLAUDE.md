@@ -2,19 +2,39 @@
 
 ## Project Overview
 
-jips is a local HTTP audio server that serves Japanese word pronunciations for use with [Yomitan](https://yomitan.wiki/) and similar immersion learning tools. It reads audio files from locally-stored dictionary ZIP files (currently NHK16 format) and exposes them over a simple Flask/Gunicorn HTTP API on port 1989.
+jips is a local HTTP audio server that serves Japanese word pronunciations for use with [Yomitan](https://yomitan.wiki/) and similar immersion learning tools. It reads audio from locally-stored dictionary ZIP files (NHK16, Daijisen, Shinmeikai 8) and exposes them over a simple Flask/Gunicorn HTTP API on port 1989.
 
 ## Architecture
 
-- `jips/audioserver.py` — Flask app, routes, and request handling
-- `jips/dictclient.py` — `DictClient` abstract base class + `NHK16Client` concrete implementation; `Utterance` dataclass
+- `jips/audioserver.py` — Flask app and routes (`/audio.json`, `/utterances/<dict>/<id>.<ext>`, `/stats`, `/ok`, `/`). Loads every recognised ZIP in the dict dir at import time (`load_dicts`). The dict dir is `dicts/` unless `JIPS_DICT_DIR` is set. Sources are ordered by `SOURCE_TIERS`: tier 1 (nhk16, daijisen) always comes before tier 2 (shinmeikai8), and within a tier the order is a shuffle seeded by the term and reading.
+- `jips/dictclient.py` — `DictClient` ABC, `Utterance` dataclass, and two clients:
+  - `NHK16Client` — `nhk16.zip` (`nhk16/entries.json`)
+  - `IndexJsonClient` — the version-2 `index.json` format (`daijisen.zip`, `shinmeikai8.zip`)
+  - Each client builds a sibling `<stem>.sqlite3` index on first load. **Delete it after replacing a ZIP.**
 - `jips/enums.py` — `AudioFormat` enum (MP3/OGG)
-- `jips/exc.py` — `AmbiguityException`
-- `bin/audioserver` — bash script that launches gunicorn on port 1989
+- `jips/exc.py` — `AmbiguityException` (a dict that can't choose is skipped for that lookup)
+- `jips/templates/index.html` — status page
+- `bin/audioserver` — launches gunicorn on port 1989
+
+## How Yomitan calls us
+
+Yomitan's "Custom URL (JSON)" source substitutes only `{term}`, `{reading}` and `{language}` (see `_getCustomUrl` in Yomitan's `ext/js/media/audio-downloader.js`). **No pitch or part of speech is sent**, so the correct audio must be chosen from term + reading alone. For kana-only words Yomitan sends `term == reading`, and loanwords arrive in katakana. Yomitan plays the first source in the response by default, so ordering matters.
+
+The response must validate against Yomitan's `custom-audio-list-schema.json`. A copy is in `tests/test-data/` and matches upstream as of 2026-12.
 
 ## Dictionary Data
 
-The `dicts/` directory holds large binary ZIP files and is **not tracked in git**. Never read files there directly. The schema and access patterns can be inferred from `NHK16Client` in `dictclient.py`.
+`dicts/` holds large, copyrighted ZIPs and is **not tracked in git**. Never dump or `cat` these files. Small read-only structural queries are fine: key names, counts, a few sample entries via `sqlite3`/`zipfile` in Python. Known formats:
+
+- **nhk16.zip** — `nhk16/entries.json`: a list of entries with `kana` (hiragana, katakana for loanwords), `kanji` (list; **empty for kana-only words**; occasionally one comma-joined string like `"是，之，此"`), `type` (`headword`, `compund` [sic], `reference`, `counter`), `usage`, and `accents[]` of `{soundFile, notStandardButPermissible, accent: [{pitchAccent, pronunciation, ...}]}`. Media: `nhk16/media/<soundFile>`. One (kana, kanji) pair can have several `headword` entries with different pitch (e.g. お盆).
+- **daijisen.zip / shinmeikai8.zip** — `<name>/index.json` with `meta` (`media_dir: "media"`), `headwords` (headword → list of file refs) and `files` (ref → `{kana_reading, pitch_number, pitch_pattern}`). **Kana headwords list every homophone's clips** (e.g. `はし` → 橋/箸/端 with pitches 2/1/0). Daijisen refs end `.ogg` but the shipped media is `.mp3`; some daijisen refs join two clips with `+`.
+
+## Tests
+
+- `tests/fakedicts.py` builds tiny fake versions of all three ZIPs that copy the real layouts and edge cases. `tests/test_audioserver.py` runs against these fakes, which is what runs in CI.
+- `tests/test_real_dicts.py` runs against the real `dicts/` and is skipped automatically when the ZIPs are absent. Run it locally before trusting a lookup change.
+- Known bugs are recorded as `xfail(strict=True)` tests. Fixing one makes it XPASS and fail the run, so remove the marker as part of the fix.
+- When fixing a lookup bug, add the case to the fakes (and a real-data test if the word is known).
 
 ## Dev Commands
 
@@ -22,8 +42,9 @@ The `dicts/` directory holds large binary ZIP files and is **not tracked in git*
 uv run tox                   # canonical: runs lint + test environments
 uv run tox -e test           # tests only
 uv run tox -e lint           # lint only
-uv run --dev pytest          # run tests directly (without tox)
-.tox/test/bin/ruff check .   # lint directly (after tox has set up the env)
+.tox/test/bin/python -m pytest -q        # run tests directly (after tox has set up the env)
+JIPS_DICT_DIR=/some/empty/dir .tox/test/bin/python -m pytest -q   # simulate CI (no real dicts)
+.tox/lint/bin/ruff check .   # lint directly
 ```
 
 Docker is also available:
@@ -46,9 +67,13 @@ Mirrors `.claude/settings.local.json`:
 - Python 3.14, managed with `uv`
 - Ruff for linting and formatting (defaults; no separate config file)
 - pytest + pytest-flask for tests
-- No CI/CD — test locally with tox
+- CI: GitHub Actions (`.github/workflows/ci.yml`) runs `uv run tox` on pushes to main and on PRs
 
-## Known TODOs / In-Progress Work
+## Known Issues (each has a strict-xfail test in `tests/test_audioserver.py`)
 
-- **Part-of-speech disambiguation**: test marked `xfail` in `test_audioserver.py`
-- **Additional dictionary formats**: support beyond NHK16 is in progress (see commit `a5e8b22`)
+- **Wrong-pitch risk**: `IndexJsonClient` falls back to a reading-only lookup when the term isn't a headword. For homophones, that returns every clip under the kana headword, each with a different pitch.
+- NHK16 never matches kana-only words (about 10k entries with an empty `kanji` list).
+- NHK16 raises `IndexError`, and the whole response 500s, when only non-headword entries match (e.g. 位/い). There are 74 such pairs.
+- NHK16 comma-joined `kanji` strings never match.
+- Unknown dict name in `/utterances/...` gives a 500, not a 404.
+- Pitch data (`pitchAccent`, `pitch_number`) is available in all three dicts but not exposed in source names.
