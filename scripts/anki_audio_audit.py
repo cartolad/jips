@@ -48,6 +48,12 @@ from jips.enums import AudioFormat  # noqa: E402
 
 READ_ONLY_ACTIONS = {"findNotes", "notesInfo", "getMediaDirPath"}
 SOUND = re.compile(r"\[sound:([^\]]+)\]")
+# Filenames that record the term + reading actually looked up:
+# Jips_彼処_あそこ.mp3, NhkLocal_事_こと.mp3, memento_nhk16_愚か_おろか_愚か.mp3
+LOOKUP_IN_FILENAME = [
+    re.compile(r"^(?:Jips|NhkLocal)_(?P<term>[^_]+)_(?P<reading>[^_.]+)\."),
+    re.compile(r"^memento_[^_]+_(?P<term>[^_]*)_(?P<reading>[^_]+)_"),
+]
 VERDICT_ORDER = [
     "pitch-differs",
     "unverifiable",
@@ -156,6 +162,15 @@ def audit_note(note, args, prints, facts, media_dir):
     }
 
     current = lookup(expression, reading)
+    if not current:
+        # The card may show a kana form while Yomitan looked up the kanji
+        # one (the あそこ card's audio is Jips_彼処_あそこ.mp3): check against
+        # the lookup that was actually made, if the filename records it.
+        for pattern in LOOKUP_IN_FILENAME:
+            if (m := pattern.match(sounds[0])) and m["term"]:
+                current = lookup(m["term"], m["reading"])
+                row["checked_as"] = f"{m['term']}({m['reading']})"
+                break
     row["jips_now"] = [f"{u.source_dict}/{u.source_dict_id} [{u.pitch}]" for u in current]
     row["clip_is_this_word"] = any(w == expression for w, _ in clip_words)
     pitches = numbers(clip_pitches)
