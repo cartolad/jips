@@ -186,8 +186,8 @@ def test_audiojson__ambiguous_dict_does_not_break_response(client, audiojson_sch
     # /audio.json?term=%E6%9C%AC%E9%A4%A8&reading=%E3%81%BB%E3%82%93%E3%81%8B%E3%82%93
     # /audio.json?term=%E6%9E%9A&reading=%E3%81%BE%E3%81%84
     # /audio.json?term=%E4%BD%95%E5%9B%9E&reading=%E3%81%AA%E3%82%93%E3%81%8B%E3%81%84
-    # NHK16 raises AmbiguityException for this term, but the other dictionaries
-    # still answer, so the endpoint must not 500.
+    # NHK16 has several headwords with different pitch for this term; the
+    # other dictionaries still answer, so the endpoint must not 500.
     resp = client.get(
         "/audio.json?term=%E5%A4%A7%E4%BA%8B&reading=%E3%81%A0%E3%81%84%E3%81%98"
     )
@@ -227,3 +227,13 @@ def test_nhk16__comma_joined_kanji(client, term):
 def test_nhk16__non_headword_entries_do_not_500(client, term, reading):
     resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
     assert resp.status_code == 200
+
+
+def test_nhk16__pitch_by_meaning_sorted_last(client):
+    """あした's NHK pitch depends on meaning; those clips come last, labelled."""
+    resp = client.get("/audio.json", query_string={"term": "あした", "reading": "あした"})
+    names = [s["name"] for s in resp.json["audioSources"]]
+    nhk = [i for i, n in enumerate(names) if n.startswith("[nhk16]")]
+    assert len(nhk) >= 2
+    assert nhk == list(range(len(names) - len(nhk), len(names)))
+    assert all("〜" in names[i] for i in nhk)

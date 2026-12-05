@@ -179,11 +179,30 @@ def test_nhk16__nonstandard_accent_skipped(client):
     assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115153000.mp3"]
 
 
-def test_nhk16__ambiguous_headwords_skipped(client, audiojson_schema):
-    """お盆 has two NHK headwords with different pitch; NHK16 is skipped rather
-    than guessing, and the response is still valid."""
+def test_nhk16__same_pitch_headwords_not_ambiguous(client):
+    """お酌 has two NHK headwords sharing one pitch and sound file: return it
+    once, like any other word (JAP-42)."""
+    sources = get_sources(client, "お酌", "おしゃく")
+    assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171115158000.mp3"]
+    nhk_names = [s["name"] for s in sources if s["name"].startswith("[nhk16]")]
+    assert "〜" not in nhk_names[0]
+
+
+def test_nhk16__different_pitch_headwords_labelled_and_last(client, audiojson_schema):
+    """お盆 has two NHK headwords whose pitch differs by meaning. Both are
+    returned, labelled with NHK's usage example, and placed after every other
+    source so Yomitan doesn't auto-play a guess (JAP-42)."""
     sources = get_sources(client, "お盆", "おぼん", audiojson_schema)
-    assert urls_from(sources, "nhk16") == []
+    assert urls_from(sources, "nhk16") == [
+        "/utterances/nhk16/20171115151000.mp3",
+        "/utterances/nhk16/20171115151001.mp3",
+    ]
+    names = [s["name"] for s in sources]
+    assert names[0].startswith("[shinmeikai8]")
+    nhk_names = names[1:]
+    assert all(n.startswith("[nhk16]") for n in nhk_names)
+    assert any("〜に帰省する" in n for n in nhk_names)
+    assert any("〜で運ぶ" in n for n in nhk_names)
 
 
 def test_nhk16__kana_only_word(client):

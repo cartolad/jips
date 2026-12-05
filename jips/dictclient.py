@@ -10,7 +10,6 @@ import io
 import os
 import re
 
-from .exc import AmbiguityException
 from .enums import AudioFormat
 
 logger = getLogger(__name__)
@@ -23,6 +22,12 @@ class Utterance:
     audio_format: AudioFormat
     expression: str
     reading: str
+    # Extra text shown in the source name, e.g. a usage example that tells
+    # apart words whose pitch depends on meaning.
+    note: str | None = None
+    # True when the dict holds several candidates with different pitch for
+    # this term + reading and can't tell which is meant.
+    ambiguous: bool = False
 
 
 class InvalidIDException(Exception):
@@ -184,28 +189,46 @@ class NHK16Client(DictClient):
         # pronunciation (おゆうや -> おゆや), so it is not followed.
         headwords = [e for e in entries if e.get("type") == "headword"]
 
-        if len(headwords) == 0:
-            return []
-
-        if len(headwords) > 1:
-            raise AmbiguityException("part of speech needed to determine audio")
+        # Several headwords can share a term + reading. If they all have the
+        # same pitch it doesn't matter which is meant; otherwise the pitch
+        # depends on the meaning, which Yomitan doesn't send.
+        pitch_sets = {self._pitches(h) for h in headwords}
+        ambiguous = len(pitch_sets) > 1
 
         utterances = []
-
-        accents = headwords[0].get("accents", [])
-        for accent in accents:
-            if accent["notStandardButPermissible"]:
-                logger.warning(
-                    "notStandardButPermissible set for %s (%s)", expression, reading
+        seen_sound_files = set()
+        for headword in headwords:
+            for accent in headword.get("accents", []):
+                if accent["notStandardButPermissible"]:
+                    logger.debug(
+                        "notStandardButPermissible set for %s (%s)", expression, reading
+                    )
+                    continue
+                sound_file = accent["soundFile"]
+                if sound_file in seen_sound_files:
+                    continue
+                seen_sound_files.add(sound_file)
+                utterances.append(
+                    Utterance(
+                        "nhk16",
+                        sound_file.removesuffix(".mp3"),
+                        AudioFormat.MP3,
+                        expression,
+                        reading,
+                        note=headword.get("usage") if ambiguous else None,
+                        ambiguous=ambiguous,
+                    )
                 )
-                continue
-            else:
-                internal_id = accent["soundFile"].removesuffix(".mp3")
-                utterance = Utterance(
-                    "nhk16", internal_id, AudioFormat.MP3, expression, reading
-                )
-                utterances.append(utterance)
         return utterances
+
+    @staticmethod
+    def _pitches(headword: dict) -> frozenset[int]:
+        return frozenset(
+            accent_part["pitchAccent"]
+            for accent in headword.get("accents", [])
+            if not accent["notStandardButPermissible"]
+            for accent_part in accent["accent"][:1]
+        )
 
     def get_audio_by_id(self, internal_id: str):
         if not self.internal_id_regex.match(internal_id):

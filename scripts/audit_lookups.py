@@ -57,6 +57,7 @@ def main() -> None:
     answered: Counter[str] = Counter()
     utterances: Counter[str] = Counter()
     ambiguous: Counter[str] = Counter()
+    pitch_by_meaning: Counter[str] = Counter()
     errors: Counter[str] = Counter()
     any_answer = 0
     for term, reading in queries:
@@ -72,6 +73,7 @@ def main() -> None:
                 continue
             if found:
                 answered[name] += 1
+                pitch_by_meaning[name] += any(u.ambiguous for u in found)
                 utterances[name] += len(found)
                 got_any = True
         any_answer += got_any
@@ -84,6 +86,7 @@ def main() -> None:
                 "answered": answered[name],
                 "utterances": utterances[name],
                 "ambiguous": ambiguous[name],
+                "pitch_depends_on_meaning": pitch_by_meaning[name],
                 "errors": errors[name],
             }
             for name in sorted(dicts)

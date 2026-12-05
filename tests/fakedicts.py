@@ -66,6 +66,9 @@ NHK16_ENTRIES = [
     # two headwords for one (kana, kanji) pair with different pitch
     _nhk_entry("おぼん", ["お盆"], [("20171115151000.mp3", 2, False)], usage="〜に帰省する"),
     _nhk_entry("おぼん", ["お盆"], [("20171115151001.mp3", 0, False)], usage="〜で運ぶ"),
+    # two headwords with the same pitch and sound file: not really ambiguous
+    _nhk_entry("おしゃく", ["お酌"], [("20171115158000.mp3", 0, False)], usage="〜をする"),
+    _nhk_entry("おしゃく", ["お酌"], [("20171115158000.mp3", 0, False)], usage="〜で飲む"),
     # one headword with two standard accents
     _nhk_entry(
         "おひらき",
@@ -128,6 +131,7 @@ SHINMEIKAI8_FILES = {
     "07564.mp3": _f("だいじ", 1, "だ＼いじ"),
     "07565.mp3": _f("だいじ", 0, "だいじ━"),
     "07566.mp3": _f("おおごと", 0, "おおごと━"),
+    "08000.mp3": _f("おぼん", 2, "おぼ＼ん"),
 }
 
 SHINMEIKAI8_HEADWORDS = {
@@ -136,16 +140,18 @@ SHINMEIKAI8_HEADWORDS = {
     "箸": ["01857.mp3"],
     "はし": ["00575.mp3", "01857.mp3"],
     "大事": ["07564.mp3", "07565.mp3", "07566.mp3"],
+    "お盆": ["08000.mp3"],
 }
 
 
 def _write_nhk16(path: Path) -> None:
     with ZipFile(path, "w") as zf:
         zf.writestr("nhk16/entries.json", json.dumps(NHK16_ENTRIES, ensure_ascii=False))
-        for entry in NHK16_ENTRIES:
-            for accent in entry["accents"]:
-                sound_file = accent["soundFile"]
-                zf.writestr(f"nhk16/media/{sound_file}", fake_mp3(sound_file))
+        sound_files = {
+            accent["soundFile"] for entry in NHK16_ENTRIES for accent in entry["accents"]
+        }
+        for sound_file in sorted(sound_files):
+            zf.writestr(f"nhk16/media/{sound_file}", fake_mp3(sound_file))
 
 
 def _write_index_json(path: Path, name: str, headwords: dict, files: dict) -> None:

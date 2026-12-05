@@ -92,7 +92,10 @@ def audio_json():
     term = request.args["term"]
     reading = request.args["reading"]
 
-    audio_sources = []
+    # Clips a dict flags as ambiguous (pitch depends on a meaning Yomitan
+    # doesn't send) go after everything else, so Yomitan's auto-play picks an
+    # unambiguous source when there is one.
+    sources, ambiguous_sources = [], []
     for dict_client in _ordered_dict_clients(term, reading):
         try:
             utterances = dict_client.get_utterances(term, reading)
@@ -101,18 +104,21 @@ def audio_json():
             continue
 
         for u in utterances:
-            audio_sources.append(
-                {
-                    "name": f"[{u.source_dict}] {u.expression}",
-                    "url": url_for(
-                        "utterance_file",
-                        dict_name=u.source_dict,
-                        internal_id=u.source_dict_id,
-                        ext=u.audio_format.value,
-                        _external=True,
-                    ),
-                }
-            )
+            name = f"[{u.source_dict}] {u.expression}"
+            if u.note:
+                name += f" ({u.note})"
+            source = {
+                "name": name,
+                "url": url_for(
+                    "utterance_file",
+                    dict_name=u.source_dict,
+                    internal_id=u.source_dict_id,
+                    ext=u.audio_format.value,
+                    _external=True,
+                ),
+            }
+            (ambiguous_sources if u.ambiguous else sources).append(source)
+    audio_sources = sources + ambiguous_sources
     return {"type": "audioSourceList", "audioSources": audio_sources}
 
 
