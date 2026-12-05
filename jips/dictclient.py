@@ -29,6 +29,17 @@ class Utterance:
     # True when the dict holds several candidates with different pitch for
     # this term + reading and can't tell which is meant.
     ambiguous: bool = False
+    # Pitch accent (downstep position) as shown to the user: "0", "1,0"
+    # (alternatives) or "2+0" (a phrase with two accent units); None if
+    # unknown.
+    pitch: str | None = None
+
+    def pitch_numbers(self) -> frozenset[int]:
+        """The single-unit pitch numbers this clip may have, for comparing
+        dicts. Empty for unknown pitch and multi-unit phrases."""
+        if self.pitch is None or "+" in self.pitch:
+            return frozenset()
+        return frozenset(int(p) for p in self.pitch.split(",") if p.isdigit())
 
 
 class InvalidIDException(Exception):
@@ -223,17 +234,22 @@ class NHK16Client(DictClient):
                         reading,
                         note=headword.get("usage") if ambiguous else None,
                         ambiguous=ambiguous,
+                        pitch=self._accent_label(accent),
                     )
                 )
         return utterances
 
     @staticmethod
-    def _pitches(headword: dict) -> frozenset[int]:
+    def _accent_label(accent: dict) -> str | None:
+        parts = [str(part["pitchAccent"]) for part in accent.get("accent", [])]
+        return "+".join(parts) or None
+
+    @classmethod
+    def _pitches(cls, headword: dict) -> frozenset[str | None]:
         return frozenset(
-            accent_part["pitchAccent"]
+            cls._accent_label(accent)
             for accent in headword.get("accents", [])
             if not accent["notStandardButPermissible"]
-            for accent_part in accent["accent"][:1]
         )
 
     def get_audio_by_id(self, internal_id: str):
@@ -388,7 +404,7 @@ class IndexJsonClient(DictClient):
                 return []
 
         utterances = []
-        for internal_id, ext, _pitch in rows:
+        for internal_id, ext, pitch in rows:
             # AudioFormat enum values are lowercase, so use NAME lookup
             try:
                 audio_format = AudioFormat[ext.upper()]
@@ -398,7 +414,14 @@ class IndexJsonClient(DictClient):
                 )
                 continue
             utterances.append(
-                Utterance(self.name, internal_id, audio_format, expression, reading)
+                Utterance(
+                    self.name,
+                    internal_id,
+                    audio_format,
+                    expression,
+                    reading,
+                    pitch=None if pitch in (None, "?") else pitch,
+                )
             )
         return utterances
 

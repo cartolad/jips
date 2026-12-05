@@ -70,9 +70,9 @@ def test_audio_invalid_id(client):
 def test_audiojson__all_dicts(client, audiojson_schema):
     sources = get_sources(client, "引く", "ひく", audiojson_schema)
     assert sorted(s["name"] for s in sources) == [
-        "[daijisen] 引く",
-        "[nhk16] 引く",
-        "[shinmeikai8] 引く",
+        "[daijisen] 引く [0]",
+        "[nhk16] 引く [0]",
+        "[shinmeikai8] 引く [0]",
     ]
     assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171206152741.mp3"]
     # daijisen refs say .ogg but the media shipped is .mp3
@@ -101,7 +101,7 @@ def test_utterance_file(client, url):
 def test_audiojson__tier_ordering(client):
     names = [s["name"] for s in get_sources(client, "引く", "ひく")]
     # shinmeikai8 (tier 2) must come after every tier-1 source
-    assert names[-1] == "[shinmeikai8] 引く"
+    assert names[-1].startswith("[shinmeikai8]")
     # and the order is deterministic for a given lookup
     assert names == [s["name"] for s in get_sources(client, "引く", "ひく")]
 
@@ -294,6 +294,56 @@ def test_indexjson__unknown_pitch_counts_as_different(client):
     """daijisen marks some pitches "?"; a kana headword mixing "?" with a
     known pitch is not trusted."""
     assert urls_from(get_sources(client, "かき", "かき"), "daijisen") == []
+
+
+# --- pitch labels and ordering (JAP-41) ---------------------------------------
+
+
+def names_from(sources, dict_name):
+    return [s["name"] for s in sources if s["name"].startswith(f"[{dict_name}]")]
+
+
+def test_pitch__shown_in_names(client):
+    sources = get_sources(client, "箸", "はし")
+    assert sorted(s["name"] for s in sources) == [
+        "[daijisen] 箸 [1]",
+        "[nhk16] 箸 [1]",
+        "[shinmeikai8] 箸 [1]",
+    ]
+
+
+def test_pitch__unknown_has_no_label(client):
+    assert names_from(get_sources(client, "牡蠣", "かき"), "daijisen") == ["[daijisen] 牡蠣"]
+
+
+def test_pitch__nhk_phrase_with_two_accent_units(client):
+    sources = get_sources(client, "思う存分", "おもうぞんぶん")
+    assert names_from(sources, "nhk16") == ["[nhk16] 思う存分 [2+0]"]
+
+
+def test_pitch__label_comes_before_usage_note(client):
+    names = names_from(get_sources(client, "お盆", "おぼん"), "nhk16")
+    assert sorted(names) == [
+        "[nhk16] お盆 [0] (〜で運ぶ)",
+        "[nhk16] お盆 [2] (〜に帰省する)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "term, reading, first",
+    [
+        # nhk16 says [0]; daijisen and shinmeikai8 say [2]
+        ("雪崩", "なだれ", "[daijisen] 雪崩 [2]"),
+        # daijisen says [1]; nhk16 and shinmeikai8 say [0]
+        ("欠伸", "あくび", "[nhk16] 欠伸 [0]"),
+    ],
+)
+def test_pitch__majority_plays_first(client, term, reading, first):
+    """When dictionaries disagree, the clip whose pitch most other dictionaries
+    share comes first (Yomitan auto-plays it), tiers permitting."""
+    names = [s["name"] for s in get_sources(client, term, reading)]
+    assert names[0] == first
+    assert names[-1].startswith("[shinmeikai8]")
 
 
 # --- known bugs (strict xfail: these start failing once fixed) ---------------

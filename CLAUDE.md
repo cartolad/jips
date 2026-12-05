@@ -6,7 +6,7 @@ jips is a local HTTP audio server that serves Japanese word pronunciations for u
 
 ## Architecture
 
-- `jips/audioserver.py` — Flask app and routes (`/audio.json`, `/utterances/<dict>/<id>.<ext>`, `/stats`, `/ok`, `/`). Loads every recognised ZIP in the dict dir at import time (`load_dicts`). The dict dir is `dicts/` unless `JIPS_DICT_DIR` is set. Sources are ordered by `SOURCE_TIERS`: tier 1 (nhk16, daijisen) always comes before tier 2 (shinmeikai8), and within a tier the order is a shuffle seeded by the term and reading.
+- `jips/audioserver.py` — Flask app and routes (`/audio.json`, `/utterances/<dict>/<id>.<ext>`, `/stats`, `/ok`, `/`). Loads every recognised ZIP in the dict dir at import time (`load_dicts`). The dict dir is `dicts/` unless `JIPS_DICT_DIR` is set. Source names look like `[nhk16] 箸 [1]`: the pitch (downstep position) in brackets, `1,0` for alternatives, `2+0` for phrases with two accent units, none if unknown. `_rank_utterances` orders clips because Yomitan auto-plays the first: flagged-ambiguous clips last, then by `SOURCE_TIERS` (tier 1 nhk16/daijisen before tier 2 shinmeikai8), then clips whose pitch more other dicts agree with, then a shuffle of dicts seeded by the term and reading.
 - `jips/dictclient.py` — `DictClient` ABC, `Utterance` dataclass, and two clients:
   - `NHK16Client` — `nhk16.zip` (`nhk16/entries.json`)
   - `IndexJsonClient` — the version-2 `index.json` format (`daijisen.zip`, `shinmeikai8.zip`)
@@ -73,4 +73,3 @@ Mirrors `.claude/settings.local.json`:
 ## Known Issues (each has a strict-xfail test in `tests/test_audioserver.py`)
 
 - Unknown dict name in `/utterances/...` gives a 500, not a 404.
-- Pitch data (`pitchAccent`, `pitch_number`) is available in all three dicts but not exposed in source names.

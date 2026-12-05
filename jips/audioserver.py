@@ -7,7 +7,13 @@ import random
 
 from jips.enums import AudioFormat
 from jips.exc import AmbiguityException
-from jips.dictclient import DictClient, NHK16Client, IndexJsonClient, InvalidIDException
+from jips.dictclient import (
+    DictClient,
+    IndexJsonClient,
+    InvalidIDException,
+    NHK16Client,
+    Utterance,
+)
 
 from flask import Flask, request, url_for, send_file, render_template
 
@@ -69,6 +75,51 @@ def _ordered_dict_clients(term: str, reading: str) -> list[DictClient]:
     return ordered
 
 
+def _source_name(u: Utterance) -> str:
+    name = f"[{u.source_dict}] {u.expression}"
+    if u.pitch is not None:
+        name += f" [{u.pitch}]"
+    if u.note:
+        name += f" ({u.note})"
+    return name
+
+
+def _rank_utterances(utterances: list[Utterance]) -> list[Utterance]:
+    """Order utterances so the one Yomitan auto-plays is the safest bet.
+
+    Expects utterances in _ordered_dict_clients order and keeps it as the
+    final tie-break. Before that:
+
+    1. Clips flagged ambiguous (pitch depends on a meaning Yomitan doesn't
+       send) go last.
+    2. Higher-quality tiers come first.
+    3. Within a tier, clips whose pitch more of the other dicts agree with
+       come first, so a dict that disagrees with the rest isn't auto-played.
+    """
+
+    def agreement(u: Utterance) -> int:
+        pitches = u.pitch_numbers()
+        if not pitches:
+            return 0
+        return len(
+            {
+                other.source_dict
+                for other in utterances
+                if other.source_dict != u.source_dict
+                and pitches & other.pitch_numbers()
+            }
+        )
+
+    return sorted(
+        utterances,
+        key=lambda u: (
+            u.ambiguous,
+            SOURCE_TIERS.get(u.source_dict, 99),
+            -agreement(u),
+        ),
+    )
+
+
 @audioserver.route("/")
 def index():
     return render_template(
@@ -92,33 +143,26 @@ def audio_json():
     term = request.args["term"]
     reading = request.args["reading"]
 
-    # Clips a dict flags as ambiguous (pitch depends on a meaning Yomitan
-    # doesn't send) go after everything else, so Yomitan's auto-play picks an
-    # unambiguous source when there is one.
-    sources, ambiguous_sources = [], []
+    utterances: list[Utterance] = []
     for dict_client in _ordered_dict_clients(term, reading):
         try:
-            utterances = dict_client.get_utterances(term, reading)
+            utterances.extend(dict_client.get_utterances(term, reading))
         except AmbiguityException as e:
             logger.warning("ambiguity for %s (%s) in %s: %s", term, reading, dict_client.name, e)
-            continue
 
-        for u in utterances:
-            name = f"[{u.source_dict}] {u.expression}"
-            if u.note:
-                name += f" ({u.note})"
-            source = {
-                "name": name,
-                "url": url_for(
-                    "utterance_file",
-                    dict_name=u.source_dict,
-                    internal_id=u.source_dict_id,
-                    ext=u.audio_format.value,
-                    _external=True,
-                ),
-            }
-            (ambiguous_sources if u.ambiguous else sources).append(source)
-    audio_sources = sources + ambiguous_sources
+    audio_sources = [
+        {
+            "name": _source_name(u),
+            "url": url_for(
+                "utterance_file",
+                dict_name=u.source_dict,
+                internal_id=u.source_dict_id,
+                ext=u.audio_format.value,
+                _external=True,
+            ),
+        }
+        for u in _rank_utterances(utterances)
+    ]
     return {"type": "audioSourceList", "audioSources": audio_sources}
 
 

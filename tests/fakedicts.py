@@ -39,14 +39,17 @@ def _nhk_entry(kana, kanji, accents, type_="headword", usage=None):
         "accents": [
             {
                 "notStandardButPermissible": nonstandard,
+                # pitch is an int, or a tuple for phrases with several
+                # accent units (思う存分: オモウ [2] + ゾンブン [0])
                 "accent": [
                     {
-                        "pitchAccent": pitch,
+                        "pitchAccent": part,
                         "silencedMora": [],
                         "pronunciation": kana,
                         "notes": [],
                         "notStandardButPermissible": nonstandard,
                     }
+                    for part in (pitch if isinstance(pitch, tuple) else (pitch,))
                 ],
                 "soundFile": sound_file,
             }
@@ -89,6 +92,11 @@ NHK16_ENTRIES = [
     _nhk_entry("ありがとう", [], [("20171115157000.mp3", 2, False)]),
     # ・ is part of the name, not a separator
     _nhk_entry("かんこく・ちょうせんご", ["韓国・朝鮮語"], [("20171115156000.mp3", 5, False)]),
+    # a phrase with two accent units
+    _nhk_entry("おもうぞんぶん", ["思う存分"], [("20171115159000.mp3", (2, 0), False)]),
+    # dictionaries disagree on pitch: see DAIJISEN/SHINMEIKAI8 below
+    _nhk_entry("なだれ", ["雪崩"], [("20171115160000.mp3", 0, False)]),
+    _nhk_entry("あくび", ["欠伸"], [("20171115161000.mp3", 0, False)]),
     # used by the real-data test for /utterances
     _nhk_entry("ひょうじ", ["表示"], [("20171115151714.mp3", 0, False)]),
 ]
@@ -112,6 +120,8 @@ DAIJISEN_FILES = {
     "s00000500.ogg": _f("ありがとう", 2, "ありが↓とう"),
     "s00000600.ogg": _f("かき", 0, "かき○"),  # 柿
     "s00000601.ogg": _f("かき", "?", "?"),  # 牡蠣, pitch unknown
+    "s00000700.ogg": _f("なだれ", 2, "なだ↓れ"),  # 雪崩: agrees with shinmeikai8
+    "s00000701.ogg": _f("あくび", 1, "あ↓くび"),  # 欠伸: agrees with no one
 }
 
 DAIJISEN_HEADWORDS = {
@@ -125,6 +135,9 @@ DAIJISEN_HEADWORDS = {
     # only present under its kana headword
     "ありがとう": ["s00000500.ogg"],
     "かき": ["s00000600.ogg", "s00000601.ogg"],
+    "牡蠣": ["s00000601.ogg"],
+    "雪崩": ["s00000700.ogg"],
+    "欠伸": ["s00000701.ogg"],
 }
 
 SHINMEIKAI8_FILES = {
@@ -135,6 +148,8 @@ SHINMEIKAI8_FILES = {
     "07565.mp3": _f("だいじ", 0, "だいじ━"),
     "07566.mp3": _f("おおごと", 0, "おおごと━"),
     "08000.mp3": _f("おぼん", 2, "おぼ＼ん"),
+    "09000.mp3": _f("なだれ", 2, "なだ＼れ"),
+    "09001.mp3": _f("あくび", 0, "あくび━"),
 }
 
 SHINMEIKAI8_HEADWORDS = {
@@ -146,6 +161,8 @@ SHINMEIKAI8_HEADWORDS = {
     "お盆": ["08000.mp3"],
     # kana headword whose clips (two pitches) all belong to one word: 大事
     "だいじ": ["07564.mp3", "07565.mp3"],
+    "雪崩": ["09000.mp3"],
+    "欠伸": ["09001.mp3"],
 }
 
 

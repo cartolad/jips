@@ -21,7 +21,7 @@ import logging  # noqa: E402
 
 logging.disable(logging.WARNING)
 
-from jips.audioserver import dicts  # noqa: E402
+from jips.audioserver import _ordered_dict_clients, _rank_utterances, dicts  # noqa: E402
 from jips.exc import AmbiguityException  # noqa: E402
 
 
@@ -60,9 +60,16 @@ def main() -> None:
     pitch_by_meaning: Counter[str] = Counter()
     errors: Counter[str] = Counter()
     any_answer = 0
+    # lookups answered with known pitch by 2+ dicts, and of those, how many
+    # have the auto-played (first) clip's pitch shared by no other dict
+    compared = 0
+    first_unconfirmed = 0
+    unconfirmed_examples = []
     for term, reading in queries:
         got_any = False
-        for name, client in dicts.items():
+        found_all = []
+        for client in _ordered_dict_clients(term, reading):
+            name = client.name
             try:
                 found = client.get_utterances(term, reading)
             except AmbiguityException:
@@ -71,16 +78,34 @@ def main() -> None:
             except Exception:
                 errors[name] += 1
                 continue
+            found_all.extend(found)
             if found:
                 answered[name] += 1
                 pitch_by_meaning[name] += any(u.ambiguous for u in found)
                 utterances[name] += len(found)
                 got_any = True
         any_answer += got_any
+        with_pitch = {u.source_dict for u in found_all if u.pitch_numbers()}
+        if len(with_pitch) >= 2:
+            compared += 1
+            first = _rank_utterances(found_all)[0]
+            if not any(
+                first.pitch_numbers() & u.pitch_numbers()
+                for u in found_all
+                if u.source_dict != first.source_dict
+            ):
+                first_unconfirmed += 1
+                if len(unconfirmed_examples) < 50:
+                    unconfirmed_examples.append(
+                        [term, reading, sorted({f"{u.source_dict}:{u.pitch}" for u in found_all})]
+                    )
 
     result = {
         "queries": len(queries),
         "answered_by_any": any_answer,
+        "compared_across_dicts": compared,
+        "first_clip_pitch_unconfirmed": first_unconfirmed,
+        "unconfirmed_examples": unconfirmed_examples,
         "per_dict": {
             name: {
                 "answered": answered[name],

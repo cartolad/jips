@@ -39,15 +39,15 @@ def test_audio__success(client, audiojson_schema):
         "type": "audioSourceList",
         "audioSources": [
             {
-                "name": "[daijisen] 引く",
+                "name": "[daijisen] 引く [0]",
                 "url": "http://localhost/utterances/daijisen/s00033728.mp3",
             },
             {
-                "name": "[nhk16] 引く",
+                "name": "[nhk16] 引く [0]",
                 "url": "http://localhost/utterances/nhk16/20171206152741.mp3",
             },
             {
-                "name": "[shinmeikai8] 引く",
+                "name": "[shinmeikai8] 引く [0]",
                 "url": "http://localhost/utterances/shinmeikai8/00607.mp3",
             },
         ],
@@ -92,7 +92,7 @@ def test_audiojson__shinmeikai8(client, audiojson_schema):
     assert resp.status_code == 200
     validate(instance=resp.json, schema=audiojson_schema)
 
-    sources = [s for s in resp.json["audioSources"] if s["name"] == "[shinmeikai8] 引く"]
+    sources = [s for s in resp.json["audioSources"] if s["name"].startswith("[shinmeikai8] 引く")]
     assert len(sources) == 1
     assert sources[0]["url"].endswith("/utterances/shinmeikai8/00607.mp3")
 
@@ -108,7 +108,7 @@ def test_audiojson__daijisen(client, audiojson_schema):
     assert resp.status_code == 200
     validate(instance=resp.json, schema=audiojson_schema)
 
-    sources = [s for s in resp.json["audioSources"] if s["name"] == "[daijisen] 引く"]
+    sources = [s for s in resp.json["audioSources"] if s["name"].startswith("[daijisen] 引く")]
     assert len(sources) == 1
     assert sources[0]["url"].endswith("/utterances/daijisen/s00033728.mp3")
 
@@ -124,7 +124,7 @@ def test_audiojson__daijisen_reading_disambiguation(client, audiojson_schema):
     assert resp.status_code == 200
     validate(instance=resp.json, schema=audiojson_schema)
 
-    urls = [s["url"] for s in resp.json["audioSources"] if s["name"] == "[daijisen] 柱"]
+    urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen] 柱")]
     assert urls == ["http://localhost/utterances/daijisen/s00019163+s00019164.mp3"]
 
 
@@ -133,7 +133,7 @@ def test_audiojson__daijisen_excludes_other_readings(client):
     resp = client.get("/audio.json", query_string={"term": "部", "reading": "ぶ"})
     assert resp.status_code == 200
 
-    urls = [s["url"] for s in resp.json["audioSources"] if s["name"] == "[daijisen] 部"]
+    urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen] 部")]
     assert urls == ["http://localhost/utterances/daijisen/s00005446+s00019366.mp3"]
 
 
@@ -143,7 +143,7 @@ def test_audiojson__shinmeikai8_reading_disambiguation(client):
     assert resp.status_code == 200
 
     urls = [
-        s["url"] for s in resp.json["audioSources"] if s["name"] == "[shinmeikai8] 大事"
+        s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[shinmeikai8] 大事")
     ]
     assert sorted(urls) == [
         "http://localhost/utterances/shinmeikai8/07564.mp3",
