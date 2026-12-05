@@ -237,3 +237,21 @@ def test_nhk16__pitch_by_meaning_sorted_last(client):
     assert len(nhk) >= 2
     assert nhk == list(range(len(names) - len(nhk), len(names)))
     assert all("〜" in names[i] for i in nhk)
+
+
+@pytest.mark.parametrize("term, reading", [("はし", "はし"), ("あめ", "あめ"), ("かき", "かき")])
+def test_indexjson__kana_homophones_not_guessed(client, term, reading):
+    """Kana headwords list every homophone's clips with different pitches."""
+    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
+    names = [s["name"] for s in resp.json["audioSources"]]
+    assert not any(n.startswith(("[daijisen]", "[shinmeikai8]")) for n in names)
+
+
+@pytest.mark.parametrize(
+    "term, reading, daijisen",
+    [("雨", "あめ", "s00013366"), ("飴", "あめ", "s00013365"), ("箸", "はし", "s00005114")],
+)
+def test_indexjson__kanji_homophones_get_their_own_clip(client, term, reading, daijisen):
+    resp = client.get("/audio.json", query_string={"term": term, "reading": reading})
+    urls = [s["url"] for s in resp.json["audioSources"] if s["name"].startswith("[daijisen]")]
+    assert urls == [f"http://localhost/utterances/daijisen/{daijisen}.mp3"]

@@ -4,6 +4,7 @@ import sqlite3
 import json
 from zipfile import ZipFile
 from logging import getLogger
+from contextlib import closing
 from dataclasses import dataclass
 import subprocess
 import io
@@ -32,6 +33,11 @@ class Utterance:
 
 class InvalidIDException(Exception):
     pass
+
+
+def _is_kana(text: str) -> bool:
+    """True if text is all hiragana/katakana (including ー and small kana)."""
+    return bool(text) and all("\u3041" <= ch <= "\u30ff" for ch in text)
 
 
 def _index_schema_version(index_path: Path) -> int | None:
@@ -247,7 +253,7 @@ class IndexJsonClient(DictClient):
     shinmeikai8) - a per-dict media directory plus headword lookups."""
 
     # Bump when the on-disk index schema changes so stale caches rebuild.
-    _SCHEMA_VERSION = 2
+    _SCHEMA_VERSION = 3
 
     def __init__(self, zipfile_path: Path):
         self.name = zipfile_path.stem
@@ -305,13 +311,16 @@ class IndexJsonClient(DictClient):
                     media_file, internal_id, ext = resolved
                     # The reading disambiguates headwords shared by multiple
                     # readings (e.g. 柱: はしら / ちゅう / じゅう).
-                    reading = (files.get(ref) or {}).get("kana_reading")
-                    rows.append((headword, internal_id, ext, reading))
+                    file_info = files.get(ref) or {}
+                    reading = file_info.get("kana_reading")
+                    # Opaque string: "0", "1,0" or "?" (unknown).
+                    pitch = file_info.get("pitch_number")
+                    rows.append((headword, internal_id, ext, reading, pitch))
 
         with sqlite3.connect(temp_index_path) as conn:
             conn.execute(
                 "CREATE TABLE headwords (headword TEXT NOT NULL, id TEXT NOT NULL, "
-                "ext TEXT NOT NULL, reading TEXT)"
+                "ext TEXT NOT NULL, reading TEXT, pitch TEXT)"
             )
             conn.execute("CREATE INDEX idx_headwords_headword ON headwords (headword)")
             conn.execute(
@@ -319,7 +328,8 @@ class IndexJsonClient(DictClient):
                 "ON headwords (headword, reading)"
             )
             conn.executemany(
-                "INSERT INTO headwords (headword, id, ext, reading) VALUES (?, ?, ?, ?)",
+                "INSERT INTO headwords (headword, id, ext, reading, pitch) "
+                "VALUES (?, ?, ?, ?, ?)",
                 set(rows),
             )
             conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
@@ -355,13 +365,30 @@ class IndexJsonClient(DictClient):
     def get_utterances(self, expression: str, reading: str) -> list[Utterance]:
         # Match on both term and reading to disambiguate homographs that share
         # a headword but have different readings (e.g. 柱: はしら / ちゅう /
-        # じゅう). The reading-only lookup covers kana-only headword keys.
+        # じゅう).
         rows = self._lookup_headword(expression, reading)
-        if not rows:
-            rows = self._lookup_headword(reading, reading)
+        if not rows or _is_kana(expression):
+            # A kana headword lists the clips of every homophone (はし: 橋,
+            # 箸, 端 with three different pitches), whether the term is kana
+            # or we fall back to it because the kanji spelling isn't a
+            # headword. Those clips may belong to a different word than the
+            # one meant, so they are only used if they can't be wrong: they
+            # all share one pitch, or they all belong to one word. Several
+            # pitches under a kanji headword are variants of the same word.
+            rows = rows or self._lookup_headword(reading, reading)
+            if len({pitch for _, _, pitch in rows}) > 1 and not self._one_word(
+                [internal_id for internal_id, _, _ in rows], reading
+            ):
+                logger.debug(
+                    "%s: homophones with different pitch for %s (%s)",
+                    self.name,
+                    expression,
+                    reading,
+                )
+                return []
 
         utterances = []
-        for internal_id, ext in rows:
+        for internal_id, ext, _pitch in rows:
             # AudioFormat enum values are lowercase, so use NAME lookup
             try:
                 audio_format = AudioFormat[ext.upper()]
@@ -375,14 +402,33 @@ class IndexJsonClient(DictClient):
             )
         return utterances
 
-    def _lookup_headword(self, headword: str, reading: str) -> list[tuple[str, str]]:
+    def _one_word(self, internal_ids: list[str], reading: str) -> bool:
+        """True if some non-kana headword lists every one of these clips
+        (e.g. the clips under だいじ are all listed under 大事). A clip listed
+        only under kana headwords can't be attributed, so it fails."""
+        placeholders = ",".join("?" * len(internal_ids))
         stmt = (
-            "SELECT DISTINCT id, ext FROM headwords "
+            "SELECT id, headword FROM headwords "
+            f"WHERE reading = ? AND id IN ({placeholders})"
+        )
+        with closing(sqlite3.connect(self.index_path)) as conn:
+            found = conn.execute(stmt, (reading, *internal_ids)).fetchall()
+        owners: dict[str, set[str]] = {internal_id: set() for internal_id in internal_ids}
+        for internal_id, headword in found:
+            if not _is_kana(headword):
+                owners[internal_id].add(headword)
+        return bool(set.intersection(*owners.values()))
+
+    def _lookup_headword(
+        self, headword: str, reading: str
+    ) -> list[tuple[str, str, str | None]]:
+        stmt = (
+            "SELECT DISTINCT id, ext, pitch FROM headwords "
             "WHERE headword = ? AND reading = ? ORDER BY id"
         )
-        with sqlite3.connect(self.index_path) as conn:
+        with closing(sqlite3.connect(self.index_path)) as conn:
             rows = conn.execute(stmt, (headword, reading)).fetchall()
-        return [(row[0], row[1]) for row in rows]
+        return [(row[0], row[1], row[2]) for row in rows]
 
     def get_audio_by_id(self, internal_id: str):
         if not self.internal_id_regex.match(internal_id):

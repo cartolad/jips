@@ -27,7 +27,7 @@ The response must validate against Yomitan's `custom-audio-list-schema.json`. A 
 `dicts/` holds large, copyrighted ZIPs and is **not tracked in git**. Never dump or `cat` these files. Small read-only structural queries are fine: key names, counts, a few sample entries via `sqlite3`/`zipfile` in Python. Known formats:
 
 - **nhk16.zip** — `nhk16/entries.json`: a list of entries with `kana` (hiragana, katakana for loanwords), `kanji` (list; **empty for kana-only words**; occasionally one comma-joined string like `"是，之，此"`, which the index splits), `type` (`headword`, `compund` [sic], `reference`, `counter`; only `headword` entries have audio, and `reference` entries point to a different pronunciation), `usage`, and `accents[]` of `{soundFile, notStandardButPermissible, accent: [{pitchAccent, pronunciation, ...}]}`. Media: `nhk16/media/<soundFile>`. One (kana, kanji) pair can have several `headword` entries. When their pitches differ (e.g. お盆, あした), the pitch depends on meaning: those clips are returned with NHK's `usage` example in the name and flagged `ambiguous`, which `/audio.json` sorts after all other sources.
-- **daijisen.zip / shinmeikai8.zip** — `<name>/index.json` with `meta` (`media_dir: "media"`), `headwords` (headword → list of file refs) and `files` (ref → `{kana_reading, pitch_number, pitch_pattern}`). **Kana headwords list every homophone's clips** (e.g. `はし` → 橋/箸/端 with pitches 2/1/0). Daijisen refs end `.ogg` but the shipped media is `.mp3`; some daijisen refs join two clips with `+`.
+- **daijisen.zip / shinmeikai8.zip** — `<name>/index.json` with `meta` (`media_dir: "media"`), `headwords` (headword → list of file refs) and `files` (ref → `{kana_reading, pitch_number, pitch_pattern}`). **Kana headwords list every homophone's clips** (e.g. `はし` → 橋/箸/端 with pitches 2/1/0). So `IndexJsonClient` uses a kana headword (for a kana term, or as a fallback when the kanji spelling isn't a headword) only if its clips share one pitch or all belong to one kanji headword; otherwise it returns nothing rather than risk a wrong pitch. `pitch_number` is an opaque string: `"0"`, `"1,0"` or `"?"`. Daijisen refs end `.ogg` but the shipped media is `.mp3`; some daijisen refs join two clips with `+`.
 
 ## Tests
 
@@ -72,6 +72,5 @@ Mirrors `.claude/settings.local.json`:
 
 ## Known Issues (each has a strict-xfail test in `tests/test_audioserver.py`)
 
-- **Wrong-pitch risk**: `IndexJsonClient` falls back to a reading-only lookup when the term isn't a headword. For homophones, that returns every clip under the kana headword, each with a different pitch.
 - Unknown dict name in `/utterances/...` gives a 500, not a 404.
 - Pitch data (`pitchAccent`, `pitch_number`) is available in all three dicts but not exposed in source names.

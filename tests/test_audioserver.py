@@ -248,20 +248,55 @@ def test_nhk16__non_headword_entries_do_not_500(client, term, reading):
     assert urls_from(get_sources(client, term, reading), "nhk16") == []
 
 
-# --- known bugs (strict xfail: these start failing once fixed) ---------------
+# --- homophones under kana headwords (JAP-35) --------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="reading-only fallback returns every homophone under the kana headword",
-)
-def test_indexjson__fallback_does_not_mix_homophones(client):
+@pytest.mark.parametrize("dict_name", ["daijisen", "shinmeikai8"])
+def test_indexjson__fallback_does_not_mix_homophones(client, dict_name):
     """筯 (a variant spelling) is not a headword, so the lookup falls back to the
-    kana headword はし - which holds 橋, 箸 and 端 with three different pitches.
-    Returning all of them means Yomitan may play the wrong pitch."""
-    sources = get_sources(client, "筯", "はし")
-    assert len(urls_from(sources, "daijisen")) <= 1
-    assert len(urls_from(sources, "shinmeikai8")) <= 1
+    kana headword はし - which holds 橋, 箸 and 端 with different pitches. We
+    can't know which word is meant, so nothing is returned."""
+    assert urls_from(get_sources(client, "筯", "はし"), dict_name) == []
+
+
+@pytest.mark.parametrize("dict_name", ["daijisen", "shinmeikai8"])
+def test_indexjson__kana_term_homophones_not_guessed(client, dict_name):
+    """はし written in kana is equally ambiguous."""
+    assert urls_from(get_sources(client, "はし", "はし"), dict_name) == []
+
+
+def test_indexjson__kana_headword_with_one_pitch_still_used(client):
+    """ありがとう has a single pitch under its kana headword, so both the
+    kana term and the 有難う fallback can safely use it."""
+    for term in ("ありがとう", "有難う"):
+        sources = get_sources(client, term, "ありがとう")
+        assert urls_from(sources, "daijisen") == ["/utterances/daijisen/s00000500.mp3"]
+
+
+def test_indexjson__kanji_headword_with_several_pitches_kept(client):
+    """Several pitches under one kanji spelling are variants of the same word
+    (大事 だいじ [1] and [0]), so they are all returned."""
+    sources = get_sources(client, "大事", "だいじ")
+    assert len(urls_from(sources, "shinmeikai8")) == 2
+
+
+def test_indexjson__kana_headword_for_one_word_kept(client):
+    """The kana headword だいじ has two pitches, but both clips are 大事's
+    (variants of one word), so they are safe to return."""
+    sources = get_sources(client, "だいじ", "だいじ")
+    assert urls_from(sources, "shinmeikai8") == [
+        "/utterances/shinmeikai8/07564.mp3",
+        "/utterances/shinmeikai8/07565.mp3",
+    ]
+
+
+def test_indexjson__unknown_pitch_counts_as_different(client):
+    """daijisen marks some pitches "?"; a kana headword mixing "?" with a
+    known pitch is not trusted."""
+    assert urls_from(get_sources(client, "かき", "かき"), "daijisen") == []
+
+
+# --- known bugs (strict xfail: these start failing once fixed) ---------------
 
 
 @pytest.mark.xfail(strict=True, raises=KeyError, reason="unknown dict is a 500")

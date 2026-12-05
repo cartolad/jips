@@ -110,6 +110,8 @@ DAIJISEN_FILES = {
     "s00004165.ogg": _f("たん", 1, "タ↓ン"),  # 端 (たん)
     "s00025435.ogg": _f("コーヒー", 3, "コーヒ↓ー"),
     "s00000500.ogg": _f("ありがとう", 2, "ありが↓とう"),
+    "s00000600.ogg": _f("かき", 0, "かき○"),  # 柿
+    "s00000601.ogg": _f("かき", "?", "?"),  # 牡蠣, pitch unknown
 }
 
 DAIJISEN_HEADWORDS = {
@@ -122,6 +124,7 @@ DAIJISEN_HEADWORDS = {
     "コーヒー": ["s00025435.ogg"],
     # only present under its kana headword
     "ありがとう": ["s00000500.ogg"],
+    "かき": ["s00000600.ogg", "s00000601.ogg"],
 }
 
 SHINMEIKAI8_FILES = {
@@ -141,6 +144,8 @@ SHINMEIKAI8_HEADWORDS = {
     "はし": ["00575.mp3", "01857.mp3"],
     "大事": ["07564.mp3", "07565.mp3", "07566.mp3"],
     "お盆": ["08000.mp3"],
+    # kana headword whose clips (two pitches) all belong to one word: 大事
+    "だいじ": ["07564.mp3", "07565.mp3"],
 }
 
 
