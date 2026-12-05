@@ -39,15 +39,15 @@ def test_audio__success(client, audiojson_schema):
         "type": "audioSourceList",
         "audioSources": [
             {
-                "name": "[daijisen] 引く [0]",
+                "name": "[daijisen] 引く ひく￣ [0]",
                 "url": "http://localhost/utterances/daijisen/s00033728.mp3",
             },
             {
-                "name": "[nhk16] 引く [0]",
+                "name": "[nhk16] 引く ひく￣ [0]",
                 "url": "http://localhost/utterances/nhk16/20171206152741.mp3",
             },
             {
-                "name": "[shinmeikai8] 引く [0]",
+                "name": "[shinmeikai8] 引く ひく￣ [0]",
                 "url": "http://localhost/utterances/shinmeikai8/00607.mp3",
             },
         ],

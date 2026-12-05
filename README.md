@@ -91,8 +91,16 @@ appropriate audio in dictionaries.
 
 ### Reading the labels
 
-Each clip in Yomitan's audio menu is named like `[nhk16] 箸 [1]`: the
-dictionary, the word, and its pitch accent - the mora after which the pitch
-drops. `[0]` means it never drops (heiban); `[1,0]` means either is
-acceptable; `[2+0]` is a phrase with two accent units. No number means the
-dictionary doesn't say.
+Each clip in Yomitan's audio menu is named like `[nhk16] 箸 は＼し [1]`: the
+dictionary, the word, the reading with the pitch drop marked, and the pitch
+accent number - the mora after which the pitch drops.
+
+| Label | Pattern | Example |
+|---|---|---|
+| `は＼し [1]` | high, then drops | 箸 (chopsticks) |
+| `はし＼ [2]` | rises, drops on a following particle (はしが) | 橋 (bridge) |
+| `はし￣ [0]` | rises, never drops (heiban) | 端 (edge) |
+
+橋 and 端 sound the same on their own; the difference only shows on the next
+word. `[1,0]` means either is acceptable; `[2+0]` is a phrase with two
+accent units (no pattern shown). No number means the dictionary doesn't say.

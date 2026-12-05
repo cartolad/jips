@@ -6,6 +6,7 @@ import os
 import random
 
 from jips.enums import AudioFormat
+from jips.pitch import pitch_pattern
 from jips.dictclient import (
     AudioNotFoundException,
     DictClient,
@@ -76,7 +77,11 @@ def _ordered_dict_clients(term: str, reading: str) -> list[DictClient]:
 
 
 def _source_name(u: Utterance) -> str:
+    """e.g. "[nhk16] 箸 は＼し [1]", "[nhk16] あした あした￣ [0] (〜行われる)"."""
     name = f"[{u.source_dict}] {u.expression}"
+    pattern = pitch_pattern(u.reading, u.pitch)
+    if pattern is not None:
+        name += f" {pattern}"
     if u.pitch is not None:
         name += f" [{u.pitch}]"
     if u.note:

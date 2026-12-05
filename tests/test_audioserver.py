@@ -87,9 +87,9 @@ def test_audio_invalid_id(client):
 def test_audiojson__all_dicts(client, audiojson_schema):
     sources = get_sources(client, "引く", "ひく", audiojson_schema)
     assert sorted(s["name"] for s in sources) == [
-        "[daijisen] 引く [0]",
-        "[nhk16] 引く [0]",
-        "[shinmeikai8] 引く [0]",
+        "[daijisen] 引く ひく￣ [0]",
+        "[nhk16] 引く ひく￣ [0]",
+        "[shinmeikai8] 引く ひく￣ [0]",
     ]
     assert urls_from(sources, "nhk16") == ["/utterances/nhk16/20171206152741.mp3"]
     # daijisen refs say .ogg but the media shipped is .mp3
@@ -341,9 +341,9 @@ def names_from(sources, dict_name):
 def test_pitch__shown_in_names(client):
     sources = get_sources(client, "箸", "はし")
     assert sorted(s["name"] for s in sources) == [
-        "[daijisen] 箸 [1]",
-        "[nhk16] 箸 [1]",
-        "[shinmeikai8] 箸 [1]",
+        "[daijisen] 箸 は＼し [1]",
+        "[nhk16] 箸 は＼し [1]",
+        "[shinmeikai8] 箸 は＼し [1]",
     ]
 
 
@@ -359,8 +359,8 @@ def test_pitch__nhk_phrase_with_two_accent_units(client):
 def test_pitch__label_comes_before_usage_note(client):
     names = names_from(get_sources(client, "お盆", "おぼん"), "nhk16")
     assert sorted(names) == [
-        "[nhk16] お盆 [0] (〜で運ぶ)",
-        "[nhk16] お盆 [2] (〜に帰省する)",
+        "[nhk16] お盆 おぼん￣ [0] (〜で運ぶ)",
+        "[nhk16] お盆 おぼ＼ん [2] (〜に帰省する)",
     ]
 
 
@@ -368,9 +368,9 @@ def test_pitch__label_comes_before_usage_note(client):
     "term, reading, first",
     [
         # nhk16 says [0]; daijisen and shinmeikai8 say [2]
-        ("雪崩", "なだれ", "[daijisen] 雪崩 [2]"),
+        ("雪崩", "なだれ", "[daijisen] 雪崩 なだ＼れ [2]"),
         # daijisen says [1]; nhk16 and shinmeikai8 say [0]
-        ("欠伸", "あくび", "[nhk16] 欠伸 [0]"),
+        ("欠伸", "あくび", "[nhk16] 欠伸 あくび￣ [0]"),
     ],
 )
 def test_pitch__majority_plays_first(client, term, reading, first):
