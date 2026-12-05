@@ -1,1 +1,4 @@
 __pycache__
+research/pitch_detect/features.npz
+research/pitch_detect/model.pkl
+research/pitch_detect/.venv/
